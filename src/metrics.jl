@@ -21,8 +21,7 @@ end
     return 2 * (log(pred / yk) + yk / pred - 1)
 end
 
-@inline function _metric_value(::Type{Tweedie}, pk, yk, alpha)
-    rho = oftype(pk, 1.5)
+@inline function _metric_value(::Type{Tweedie}, pk, yk, alpha, rho)
     pred = exp(pk)
     return 2 * (yk^(2 - rho) / (1 - rho) / (2 - rho) - yk * pred^(1 - rho) / (1 - rho) + pred^(2 - rho) / (2 - rho))
 end
@@ -37,10 +36,11 @@ function _eval_metric(
     kwargs...
 ) where {T,M}
     K = size(p, 1)
+    args = _metric_args(M, T; kwargs...)
     @threads for i in eachindex(w)
         acc = zero(T)
         @inbounds for k in 1:K
-            acc += _metric_value(M, p[k, i], _target(y, k, i), alpha)
+            acc += _metric_value(M, p[k, i], _target(y, k, i), alpha, args...)
         end
         eval[i] = w[i] * acc / K
     end
@@ -105,6 +105,7 @@ _student_const(ν) = loggamma((ν + 1) / 2) - loggamma(ν / 2) - 0.5 * log(ν * 
 # cst = _student_const(ν) computed on the host (`loggamma` has no device implementation).
 @inline _metric_args(::Type{M}, ::Type{T}; kwargs...) where {M,T} = ()
 @inline _metric_args(::Type{StudentMLE}, ::Type{T}; nu, kwargs...) where {T} = (T(nu), T(_student_const(nu)))
+@inline _metric_args(::Type{Tweedie}, ::Type{T}; rho=1.5, kwargs...) where {T} = (T(rho),)
 
 function _eval_mle2p_metric(
     p::AbstractMatrix{T},

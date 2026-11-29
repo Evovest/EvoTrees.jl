@@ -17,6 +17,7 @@ mutable struct EvoTreeRegressor <: MMI.Deterministic
     alpha::Float64
     alphas::Vector{Float64}
     ndcg_k::Int
+    rho::Float64
     monotone_constraints::Dict{Int,Int}
     ctrl_lambda::Float64
     ctrl_within_group::Bool
@@ -47,6 +48,7 @@ function EvoTreeRegressor(; kwargs...)
         :alpha => 0.5,
         :alphas => [0.1, 0.5, 0.9],
         :ndcg_k => typemax(Int),
+        :rho => 1.5,
         :monotone_constraints => Dict{Int,Int}(),
         :ctrl_lambda => 0.0,
         :ctrl_within_group => false,
@@ -118,6 +120,7 @@ function EvoTreeRegressor(; kwargs...)
         args[:alpha],
         alphas,
         args[:ndcg_k],
+        Float64(args[:rho]),
         args[:monotone_constraints],
         Float64(args[:ctrl_lambda]),
         Bool(args[:ctrl_within_group]),
@@ -508,7 +511,7 @@ const EvoTypes = Union{
 # Parameters a learner passes to the eval metric, typed for the eval data on device array type `V`.
 # Kept with the learners so the callback holds no loss specific fields.
 _metric_params(params::EvoTreeRegressor, ::Type{T}, V) where {T} =
-    (alpha=T(params.alpha), alphas=V{T}(params.alphas), ndcg_k=params.ndcg_k)
+    (alpha=T(params.alpha), alphas=V{T}(params.alphas), ndcg_k=params.ndcg_k, rho=params.rho)
 _metric_params(params::EvoTreeMLE, ::Type{T}, V) where {T} = (nu=params.nu,)
 _metric_params(::EvoTypes, ::Type{T}, V) where {T} = (;)
 
@@ -573,6 +576,11 @@ function check_args(args::Dict{Symbol,Any})
     check_parameter(Float64, args[:colsample], eps(Float64), one(Float64), :colsample)
     check_parameter(Float64, args[:eta], zero(Float64), typemax(Float64), :eta)
     haskey(args, :alpha) && check_parameter(Float64, args[:alpha], zero(Float64), one(Float64), :alpha)
+    if haskey(args, :rho)
+        rho = args[:rho]
+        rho isa Real && 1 < rho < 2 ||
+            error("Invalid value for parameter `rho`: $rho. `rho` must be strictly between 1 and 2.")
+    end
     if get(args, :loss, nothing) == :multiquantile
         haskey(args, :alphas) || error("Missing parameter `alphas` for loss :multiquantile.")
         check_alphas(args[:alphas])

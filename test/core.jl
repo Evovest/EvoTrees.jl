@@ -198,6 +198,24 @@ end
     @test mse_gain_pct < -0.75
 end
 
+@testset "EvoTreeRegressor - Tweedie rho" begin
+    rng = Xoshiro(7)
+    x = randn(rng, 2000, 3)
+    y = exp.(0.5 .* x[:, 1]) .* (rand(rng, 2000) .> 0.3)
+    fit_rho(rho) = fit(EvoTreeRegressor(loss=:tweedie, rho=rho, nrounds=10, max_depth=3, seed=1);
+        x_train=x, y_train=y, x_eval=x, y_eval=y, verbosity=0)
+    m12, m18 = fit_rho(1.2), fit_rho(1.8)
+    @test m12.info[:rho] == 1.2
+    @test predict(m12, x) != predict(m18, x)
+    # the logged metric is the deviance at the model's rho, on the best round's predictions
+    p = Matrix(Float32.(log.(predict(m12, x)))')
+    w = ones(Float32, length(y))
+    @test m12.info[:logger][:metrics][end] ≈ EvoTrees.tweedie(p, Float32.(y), w, similar(w); rho=1.2) rtol = 1e-4
+    for bad in (1.0, 2.0, 0.5, 2.5)
+        @test_throws ErrorException EvoTreeRegressor(loss=:tweedie, rho=bad)
+    end
+end
+
 @testset "EvoTreeRegressor - L1" begin
     params1 = EvoTreeRegressor(
         loss=:mae,

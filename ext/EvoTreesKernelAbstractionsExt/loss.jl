@@ -169,13 +169,13 @@ end
 #####################
 # GradientRegression (mse, logloss, poisson, gamma, tweedie)
 #####################
-@kernel function kernel_gradreg_∇!(∇, @Const(p), @Const(y), ::Type{L}) where {L<:EvoTrees.GradientRegression}
+@kernel function kernel_gradreg_∇!(∇, @Const(p), @Const(y), ::Type{L}, args) where {L<:EvoTrees.GradientRegression}
     i = @index(Global, Linear)
     @inbounds if i <= size(p, 2)
         K = size(p, 1)
         w = ∇[2*K+1, i]
         for k in 1:K
-            g, h = EvoTrees.gradreg_grad_hess(L, p[k, i], EvoTrees._target(y, k, i))
+            g, h = EvoTrees.gradreg_grad_hess(L, p[k, i], EvoTrees._target(y, k, i), args...)
             ∇[k, i] = g * w
             ∇[K+k, i] = h * w
         end
@@ -186,7 +186,8 @@ function EvoTrees.update_grads!(
     ::Type{L}, params::EvoTrees.EvoTypes;
 ) where {L<:EvoTrees.GradientRegression}
     backend = get_backend(∇)
-    kernel_gradreg_∇!(backend)(∇, p, y, L; ndrange=size(p, 2))
+    args = EvoTrees._loss_args(L, params, eltype(p))
+    kernel_gradreg_∇!(backend)(∇, p, y, L, args; ndrange=size(p, 2))
     KernelAbstractions.synchronize(backend)
     return
 end

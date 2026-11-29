@@ -4,13 +4,13 @@
 @inline _metric_target_count(p, y::AbstractVector) = 1
 @inline _metric_target_count(p, y::AbstractMatrix) = size(p, 1)
 
-@kernel function eval_metric_kernel!(eval, @Const(p), @Const(y), @Const(w), ::Type{M}, alpha) where {M}
+@kernel function eval_metric_kernel!(eval, @Const(p), @Const(y), @Const(w), ::Type{M}, alpha, args) where {M}
     i = @index(Global, Linear)
     @inbounds if i <= length(w)
         K = _metric_target_count(p, y)
         acc = zero(eltype(eval))
         for k in 1:K
-            acc += EvoTrees._metric_value(M, p[k, i], EvoTrees._target(y, k, i), alpha)
+            acc += EvoTrees._metric_value(M, p[k, i], EvoTrees._target(y, k, i), alpha, args...)
         end
         eval[i] = w[i] * acc / K
     end
@@ -18,7 +18,8 @@ end
 
 function _eval_metric(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}, ::Type{M}; alpha=0.5, kwargs...) where {T<:AbstractFloat,M}
     backend = get_backend(eval)
-    eval_metric_kernel!(backend)(eval, p, y, w, M, T(alpha); ndrange=length(w))
+    args = EvoTrees._metric_args(M, T; kwargs...)
+    eval_metric_kernel!(backend)(eval, p, y, w, M, T(alpha), args; ndrange=length(w))
     KernelAbstractions.synchronize(backend)
     return sum(eval) / sum(w)
 end
