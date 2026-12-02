@@ -32,10 +32,7 @@ function EvoTrees.init_core(params::EvoTrees.EvoTypes, device::Type{<:EvoTrees.G
     n_sampled_feats = max(1, ceil(Int, params.colsample * nfeats))
     js = KernelAbstractions.zeros(backend, UInt32, n_sampled_feats)
 
-    monotone_constraints = zeros(Int32, nfeats)
-    hasproperty(params, :monotone_constraints) && for (k, v) in params.monotone_constraints
-        monotone_constraints[k] = v
-    end
+    monotone_constraints = EvoTrees.build_monotone_constraints(params, L, nfeats)
 
     info = Dict(
         :nrounds => 0,

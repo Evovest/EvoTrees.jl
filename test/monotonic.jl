@@ -272,3 +272,11 @@
     # plot!(x_train[:, 1][x_perm], preds_mono[x_perm], color="red", linewidth=1.5, label="Monotonic")
 
 end
+
+@testset "monotone_constraints checks" begin
+    x, y = rand(100, 2), rand(100)
+    @test_throws ErrorException fit(EvoTreeRegressor(monotone_constraints=Dict(1 => 2)); x_train=x, y_train=y)
+    @test_throws ErrorException fit(EvoTreeRegressor(monotone_constraints=Dict(3 => 1)); x_train=x, y_train=y)
+    @test_throws ErrorException fit(EvoTreeRegressor(loss=:quantile, monotone_constraints=Dict(1 => 1)); x_train=x, y_train=y)
+    @test fit(EvoTreeRegressor(loss=:quantile, nrounds=2, monotone_constraints=Dict(1 => 0)); x_train=x, y_train=y) isa EvoTree
+end
