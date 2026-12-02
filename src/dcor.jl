@@ -391,6 +391,7 @@ struct EvalCtrl{L,C<:AbstractDcorCache}
     dep::Vector{Float64}
     d::Vector{Float64}
     da::Vector{Float64}
+    args::Tuple                # the loss's own parameters, `rho` under Tweedie
 end
 
 function eval_ctrl(params, ::Type{L}, K::Int, ctrl::Controls, group, feval, w) where {L}
@@ -410,7 +411,7 @@ function eval_ctrl(params, ::Type{L}, K::Int, ctrl::Controls, group, feval, w) w
     nc = length(caches)
     return EvalCtrl{L,eltype(caches)}(caches, ctrl.weights, lambda, penalized,
         is_maximise(feval) ? -1.0 : 1.0, _ordered_sum(wh), collect(ctrl_rows(L, K)), zeros(n), zeros(n),
-        zeros(nc), zeros(nc), zeros(nc))
+        zeros(nc), zeros(nc), zeros(nc), _loss_args(L, params, Float64))
 end
 
 # `(d, da)`: one control's dependence, and the same weighted by `a` under `:gaussian_mle`; within
@@ -453,7 +454,7 @@ function eval_penalty!(ec::EvalCtrl{L}, p::AbstractMatrix) where {L}
     term = 0.0
     for k in ec.rows
         @inbounds for i in eachindex(ec.x)
-            ec.x[i] = _dep_transform(L, Float64(ph[k, i]))
+            ec.x[i] = _dep_transform(L, Float64(ph[k, i]), ec.args...)
         end
         a = nothing
         if L <: GaussianMLE
@@ -469,5 +470,5 @@ function eval_penalty!(ec::EvalCtrl{L}, p::AbstractMatrix) where {L}
         end
     end
     ec.dep ./= length(ec.rows)
-    return ec.dep, ec.sign * ec.lambda * _dep_coef(L) * term / length(ec.rows)
+    return ec.dep, ec.sign * ec.lambda * _dep_coef(L, ec.args...) * term / length(ec.rows)
 end

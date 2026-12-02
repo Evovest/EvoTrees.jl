@@ -74,8 +74,7 @@ end
     return (2 * (1 - yk / pred), 2 * yk / pred)
 end
 
-@inline function gradreg_grad_hess(::Type{Tweedie}, pk, yk)
-    rho = oftype(pk, 1.5)
+@inline function gradreg_grad_hess(::Type{Tweedie}, pk, yk, rho)
     pred = exp(pk)
     return (
         2 * (pred^(2 - rho) - yk * pred^(1 - rho)),
@@ -222,13 +221,14 @@ _own_metric(::Type{Pearson}) = pearson_mse
 _own_metric(::Type) = nothing
 
 # Eval penalty: `_dep_coef(L) * dcov2(_dep_transform(L, p), ctrl)`, see docs/src/dcov-design.md.
-_dep_transform(::Type{<:Union{MSE,Gamma,GaussianMLE,Pearson}}, p) = p
-_dep_transform(::Type{LogLoss}, p) = sigmoid(p)
-_dep_transform(::Type{Poisson}, p) = exp(p)
-_dep_transform(::Type{Tweedie}, p) = exp((2 - 1.5) * p)   # rho = 1.5, as in the loss and its metric
-_dep_coef(::Type{<:Union{MSE,Poisson,Gamma,Pearson}}) = 1.0
-_dep_coef(::Type{<:Union{LogLoss,GaussianMLE}}) = 0.5
-_dep_coef(::Type{Tweedie}) = 1 / (2 - 1.5)
+# `args` are the loss's own parameters, `rho` under Tweedie.
+_dep_transform(::Type{<:Union{MSE,Gamma,GaussianMLE,Pearson}}, p, args...) = p
+_dep_transform(::Type{LogLoss}, p, args...) = sigmoid(p)
+_dep_transform(::Type{Poisson}, p, args...) = exp(p)
+_dep_transform(::Type{Tweedie}, p, rho) = exp((2 - rho) * p)
+_dep_coef(::Type{<:Union{MSE,Poisson,Gamma,Pearson}}, args...) = 1.0
+_dep_coef(::Type{<:Union{LogLoss,GaussianMLE}}, args...) = 0.5
+_dep_coef(::Type{Tweedie}, rho) = 1 / (2 - rho)
 
 # LambdaRank, per Burges' "From RankNet to LambdaRank to LambdaMART". Pairs within a query
 # contribute a pairwise logistic cost weighted by the NDCG change a swap would cause. The
@@ -571,10 +571,11 @@ end
 function update_grads!(∇::Matrix{T}, p::Matrix{T}, y::AbstractVecOrMat, ::Type{L}, params::EvoTypes) where {T,L<:GradientRegression}
     K = size(p, 1)
     w_row = 2 * K + 1
+    args = _loss_args(L, params, T)
     @threads for i in axes(p, 2)
         @inbounds w = ∇[w_row, i]
         @inbounds for k in 1:K
-            g, h = gradreg_grad_hess(L, p[k, i], _target(y, k, i))
+            g, h = gradreg_grad_hess(L, p[k, i], _target(y, k, i), args...)
             ∇[k, i] = g * w
             ∇[K+k, i] = h * w
         end
@@ -701,10 +702,11 @@ end
     )
 end
 
-# Loss hyperparameters read from the learner, as a NamedTuple. None by default; StudentMLE has ν.
+# Loss hyperparameters read from the learner, as a NamedTuple. None by default; StudentMLE has ν, Tweedie ρ.
 # Single source for both the gradient arguments below and what is stored in the model's `info`.
 @inline _loss_params(::Type{L}, params) where {L} = (;)
 @inline _loss_params(::Type{StudentMLE}, params) = (nu=params.nu,)
+@inline _loss_params(::Type{Tweedie}, params) = (rho=params.rho,)
 
 # The same values in the gradient eltype T, splatted after `y` in the per-observation function.
 @inline _loss_args(::Type{L}, params, ::Type{T}) where {L,T} = map(T, values(_loss_params(L, params)))

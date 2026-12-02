@@ -285,3 +285,21 @@ using EvoTrees: fit, predict, gini_raw, gini_norm
         @test m.info[:nrounds] == 20
     end
 end
+
+@testset "tweedie metric and gradient with rho" begin
+    dev(y, mu, rho) = 2 * (y^(2 - rho) / (1 - rho) / (2 - rho) - y * mu^(1 - rho) / (1 - rho) + mu^(2 - rho) / (2 - rho))
+    h = 1e-6
+    for rho in (1.2, 1.5, 1.8), (pk, y) in ((0.0, 1.0), (0.5, 3.0), (-0.7, 0.0))
+        @test EvoTrees._metric_value(EvoTrees.Tweedie, pk, y, 0.5, rho) ≈ dev(y, exp(pk), rho)
+        # the gradient is the derivative of the deviance, the hessian that of the gradient
+        g, hs = EvoTrees.gradreg_grad_hess(EvoTrees.Tweedie, pk, y, rho)
+        dm(q) = EvoTrees._metric_value(EvoTrees.Tweedie, q, y, 0.5, rho)
+        @test g ≈ (dm(pk + h) - dm(pk - h)) / 2h rtol = 1e-5 atol = 1e-6
+        dg(q) = EvoTrees.gradreg_grad_hess(EvoTrees.Tweedie, q, y, rho)[1]
+        @test hs ≈ (dg(pk + h) - dg(pk - h)) / 2h rtol = 1e-5 atol = 1e-6
+    end
+    p, y = reshape([0.1, -0.3, 0.8], 1, 3), [1.0, 0.0, 2.5]
+    w = ones(3)
+    @test EvoTrees.tweedie(p, y, w, similar(w); rho=1.3) ≈ mean(dev.(y, exp.(vec(p)), 1.3))
+    @test EvoTrees.tweedie(p, y, w, similar(w)) ≈ mean(dev.(y, exp.(vec(p)), 1.5))
+end
