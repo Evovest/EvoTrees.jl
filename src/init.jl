@@ -60,13 +60,13 @@ Mutates `offset` in place into link space when provided. Single source of
 truth for CPU (`src/init.jl`) and GPU (`ext/.../init.jl`) initialization.
 """
 function _init_target(::Type{L}, y_train, w, params, offset, ::Type{T}) where {L,T}
-    if (y_train isa AbstractMatrix) && (!(L <: Union{GradientRegression, MLE2P, MAE, Quantile, Cred}) || L == MultiQuantile)
+    if (y_train isa AbstractMatrix) && !(L <: Union{GradientRegression, MLE2P, MAE, Quantile, Cred})
         error("Multi-target (matrix target) is supported for gradient-regression losses " *
               "(mse, logloss, poisson, gamma, tweedie), mae, quantile, the MLE losses " *
               "(gaussian_mle, logistic_mle), and credibility losses (cred_var, cred_std). " *
               "Got loss $(params.loss).")
     end
-    if L <: Quantile && hasproperty(params, :monotone_constraints) && any(!iszero, values(params.monotone_constraints))
+    if L <: QuantileLoss && hasproperty(params, :monotone_constraints) && any(!iszero, values(params.monotone_constraints))
         error("`monotone_constraints` is not supported for `loss = :$(params.loss)`.")
     end
     if eltype(y_train) <: Real

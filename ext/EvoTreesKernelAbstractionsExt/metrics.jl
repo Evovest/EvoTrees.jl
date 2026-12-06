@@ -4,36 +4,36 @@
 @inline _metric_target_count(p, y::AbstractVector) = 1
 @inline _metric_target_count(p, y::AbstractMatrix) = size(p, 1)
 
-@kernel function eval_metric_kernel!(eval, @Const(p), @Const(y), @Const(w), ::Type{M}, alpha) where {M}
+@kernel function eval_metric_kernel!(eval, @Const(p), @Const(y), @Const(w), loss)
     i = @index(Global, Linear)
     @inbounds if i <= length(w)
         K = _metric_target_count(p, y)
         acc = zero(eltype(eval))
         for k in 1:K
-            acc += EvoTrees._metric_value(M, p[k, i], EvoTrees._target(y, k, i), alpha)
+            acc += EvoTrees._metric_value(loss, p[k, i], EvoTrees._target(y, k, i))
         end
         eval[i] = w[i] * acc / K
     end
 end
 
-function _eval_metric(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}, ::Type{M}; alpha=0.5, kwargs...) where {T<:AbstractFloat,M}
+function _eval_metric(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}, loss::EvoTrees.LossType) where {T<:AbstractFloat}
     backend = get_backend(eval)
-    eval_metric_kernel!(backend)(eval, p, y, w, M, T(alpha); ndrange=length(w))
+    eval_metric_kernel!(backend)(eval, p, y, w, loss; ndrange=length(w))
     KernelAbstractions.synchronize(backend)
     return sum(eval) / sum(w)
 end
 
 EvoTrees.mse(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; kwargs...) where {T<:AbstractFloat} =
-    _eval_metric(p, y, w, eval, EvoTrees.MSE; kwargs...)
+    _eval_metric(p, y, w, eval, EvoTrees.MSE())
 
 EvoTrees.rmse(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; kwargs...) where {T<:AbstractFloat} =
     sqrt(EvoTrees.mse(p, y, w, eval; kwargs...))
 
 EvoTrees.mae(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; kwargs...) where {T<:AbstractFloat} =
-    _eval_metric(p, y, w, eval, EvoTrees.MAE; kwargs...)
+    _eval_metric(p, y, w, eval, EvoTrees.MAE())
 
-EvoTrees.wmae(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; kwargs...) where {T<:AbstractFloat} =
-    _eval_metric(p, y, w, eval, EvoTrees.Quantile; kwargs...)
+EvoTrees.wmae(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; loss=EvoTrees.Quantile(0.5), kwargs...) where {T<:AbstractFloat} =
+    _eval_metric(p, y, w, eval, loss)
 
 ########################
 # MultiQuantile
@@ -44,7 +44,7 @@ EvoTrees.wmae(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T},
         yi = y[i]
         acc = zero(eltype(eval))
         for k in 1:K
-            acc += EvoTrees._metric_value(EvoTrees.Quantile, p[k, i], yi, alphas[k])
+            acc += EvoTrees._metric_value(EvoTrees.Quantile(alphas[k]), p[k, i], yi)
         end
         eval[i] = w[i] * acc / K
     end
@@ -55,28 +55,28 @@ function EvoTrees.multiquantile(
     y::CuVector{T},
     w::CuVector{T},
     eval::CuVector{T};
-    alphas,
+    loss::EvoTrees.MultiQuantile,
     kwargs...
 ) where {T<:AbstractFloat}
-    K = length(alphas)
+    K = length(loss.alphas)
     backend = get_backend(eval)
-    alphas_dev = alphas isa CuVector ? alphas : _to_device(backend, T.(alphas))
+    alphas_dev = _to_device(backend, T.(loss.alphas))
     eval_multiquantile_kernel!(backend)(eval, p, y, w, alphas_dev, K; ndrange=length(y))
     KernelAbstractions.synchronize(backend)
     return sum(eval) / sum(w)
 end
 
 EvoTrees.logloss(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; kwargs...) where {T<:AbstractFloat} =
-    _eval_metric(p, y, w, eval, EvoTrees.LogLoss; kwargs...)
+    _eval_metric(p, y, w, eval, EvoTrees.LogLoss())
 
 EvoTrees.poisson(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; kwargs...) where {T<:AbstractFloat} =
-    _eval_metric(p, y, w, eval, EvoTrees.Poisson; kwargs...)
+    _eval_metric(p, y, w, eval, EvoTrees.Poisson())
 
 EvoTrees.gamma(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; kwargs...) where {T<:AbstractFloat} =
-    _eval_metric(p, y, w, eval, EvoTrees.Gamma; kwargs...)
+    _eval_metric(p, y, w, eval, EvoTrees.Gamma())
 
-EvoTrees.tweedie(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; kwargs...) where {T<:AbstractFloat} =
-    _eval_metric(p, y, w, eval, EvoTrees.Tweedie; kwargs...)
+EvoTrees.tweedie(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; loss=EvoTrees.Tweedie(1.5), kwargs...) where {T<:AbstractFloat} =
+    _eval_metric(p, y, w, eval, loss)
 
 ########################
 # Two-parameter MLE metrics
@@ -84,34 +84,34 @@ EvoTrees.tweedie(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{
 @inline _mle2p_target_count(p, y::AbstractVector) = 1
 @inline _mle2p_target_count(p, y::AbstractMatrix) = size(p, 1) ÷ 2
 
-@kernel function eval_mle2p_kernel!(eval, @Const(p), @Const(y), @Const(w), ::Type{M}, args) where {M<:EvoTrees.MLE2P}
+@kernel function eval_mle2p_kernel!(eval, @Const(p), @Const(y), @Const(w), loss, args)
     i = @index(Global, Linear)
     @inbounds if i <= length(w)
         Y = _mle2p_target_count(p, y)
         acc = zero(eltype(eval))
         for t in 1:Y
-            acc += EvoTrees._mle2p_metric_value(M, p[2t-1, i], p[2t, i], EvoTrees._target(y, t, i), args...)
+            acc += EvoTrees._mle2p_metric_value(loss, p[2t-1, i], p[2t, i], EvoTrees._target(y, t, i), args...)
         end
         eval[i] = w[i] * acc / Y
     end
 end
 
-function _eval_mle2p_metric(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}, ::Type{M}; kwargs...) where {T<:AbstractFloat,M<:EvoTrees.MLE2P}
+function _eval_mle2p_metric(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}, loss::EvoTrees.MLE2P) where {T<:AbstractFloat}
     backend = get_backend(eval)
-    args = EvoTrees._metric_args(M, T; kwargs...)
-    eval_mle2p_kernel!(backend)(eval, p, y, w, M, args; ndrange=length(w))
+    args = EvoTrees._metric_args(loss, T)
+    eval_mle2p_kernel!(backend)(eval, p, y, w, loss, args; ndrange=length(w))
     KernelAbstractions.synchronize(backend)
     return sum(eval) / sum(w)
 end
 
 EvoTrees.gaussian_mle(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; kwargs...) where {T<:AbstractFloat} =
-    _eval_mle2p_metric(p, y, w, eval, EvoTrees.GaussianMLE; kwargs...)
+    _eval_mle2p_metric(p, y, w, eval, EvoTrees.GaussianMLE())
 
 EvoTrees.logistic_mle(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; kwargs...) where {T<:AbstractFloat} =
-    _eval_mle2p_metric(p, y, w, eval, EvoTrees.LogisticMLE; kwargs...)
+    _eval_mle2p_metric(p, y, w, eval, EvoTrees.LogisticMLE())
 
-EvoTrees.student_mle(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; kwargs...) where {T<:AbstractFloat} =
-    _eval_mle2p_metric(p, y, w, eval, EvoTrees.StudentMLE; kwargs...)
+EvoTrees.student_mle(p::CuMatrix{T}, y::Union{CuVector{T},CuMatrix{T}}, w::CuVector{T}, eval::CuVector{T}; loss::EvoTrees.StudentMLE, kwargs...) where {T<:AbstractFloat} =
+    _eval_mle2p_metric(p, y, w, eval, loss)
 
 ########################
 # mlogloss

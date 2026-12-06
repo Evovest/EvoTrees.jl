@@ -92,7 +92,7 @@ Parent-node gain from stats `∑` (1D) or column `node` of `nodes_sum` (2D).
     return gain
 end
 
-@inline node_gain(::Type{L}, ∑, lambda, L2, ϵ::T) where {T,L<:Union{MAE,Quantile}} = zero(T)
+@inline node_gain(::Type{L}, ∑, lambda, L2, ϵ::T) where {T,L<:Union{MAE,QuantileLoss}} = zero(T)
 
 @inline function node_gain(::Type{L}, ∑, lambda, L2, ϵ::T) where {T,L<:Cred}
     K = (length(∑) - 1) ÷ 2
@@ -118,7 +118,7 @@ Base.@propagate_inbounds function node_gain(::Type{L}, nodes_sum, node::Integer,
     return gain
 end
 
-Base.@propagate_inbounds node_gain(::Type{L}, nodes_sum, node::Integer, K::Int, lambda, L2, ϵ::T) where {T,L<:Union{MAE,Quantile}} = zero(T)
+Base.@propagate_inbounds node_gain(::Type{L}, nodes_sum, node::Integer, K::Int, lambda, L2, ϵ::T) where {T,L<:Union{MAE,QuantileLoss}} = zero(T)
 
 Base.@propagate_inbounds function node_gain(::Type{L}, nodes_sum, node::Integer, K::Int, lambda, L2, ϵ::T) where {T,L<:Cred}
     w_p = nodes_sum[2K+1, node]
@@ -153,7 +153,7 @@ Left + right child gain. Right stats are `∑ - ∑L` (1D) or
     return gain
 end
 
-@inline function split_gain(::Type{L}, ∑, ∑L, w_l::T, w_r::T, lambda, L2, ϵ::T) where {T,L<:Union{MAE,Quantile}}
+@inline function split_gain(::Type{L}, ∑, ∑L, w_l::T, w_r::T, lambda, L2, ϵ::T) where {T,L<:Union{MAE,QuantileLoss}}
     K = (length(∑) - 1) ÷ 2
     w_p = ∑[2K+1]
     d_l = max(ϵ, 1 + lambda + L2 / w_l)
@@ -194,7 +194,7 @@ Base.@propagate_inbounds function split_gain(::Type{L}, nodes_sum, node::Integer
     return gain
 end
 
-Base.@propagate_inbounds function split_gain(::Type{L}, nodes_sum, node::Integer, sums, col::Integer, K::Int, w_l::T, w_r::T, lambda, L2, ϵ::T) where {T,L<:Union{MAE,Quantile}}
+Base.@propagate_inbounds function split_gain(::Type{L}, nodes_sum, node::Integer, sums, col::Integer, K::Int, w_l::T, w_r::T, lambda, L2, ϵ::T) where {T,L<:Union{MAE,QuantileLoss}}
     w_p = nodes_sum[2K+1, node]
     d_l = max(ϵ, 1 + lambda + L2 / w_l)
     d_r = max(ϵ, 1 + lambda + L2 / w_r)

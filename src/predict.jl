@@ -413,7 +413,7 @@ function _weighted_quantile(v::AbstractVector, w::AbstractVector, ps::AbstractVe
 end
 
 # Quantile
-function pred_leaf_cpu!(p::Matrix, n, ∑::AbstractVector{T}, ::Type{L}, params::EvoTypes, ∇, is) where {L<:Quantile,T}
+function pred_leaf_cpu!(p::Matrix, n, ∑::AbstractVector{T}, ::Type{L}, params::EvoTypes, ∇, is) where {L<:QuantileLoss,T}
     ϵ = eps(T)
     K = size(p, 1)
     denom = max(ϵ, 1 + params.lambda + params.L2 / ∑[end])

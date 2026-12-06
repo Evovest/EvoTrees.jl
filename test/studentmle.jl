@@ -21,7 +21,7 @@ using EvoTrees: fit, predict, mle2p_grad_hess, StudentMLE, GaussianMLE, Logistic
                        # μ == y the NLL reduces to `ls` exactly and h1 would leave
                        # nothing but rounding.
         for (μ, ls, y) in [(0.1, -0.3, 0.4), (-1.0, 0.2, 2.5), (0.0, 0.0, -8.0), (2.0, 1.0, 2.0)]
-            g_mu, g_ls, hess_mu, hess_ls = mle2p_grad_hess(StudentMLE, μ, ls, y, ν)
+            g_mu, g_ls, hess_mu, hess_ls = mle2p_grad_hess(StudentMLE(ν), μ, ls, y)
             @test g_mu ≈ (nll(μ + h1, ls, y) - nll(μ - h1, ls, y)) / 2h1 rtol = 1e-4 atol = 1e-9
             @test g_ls ≈ (nll(μ, ls + h1, y) - nll(μ, ls - h1, y)) / 2h1 rtol = 1e-4 atol = 1e-9
             # Both hessians are Fisher information (expected, not observed), so they are
@@ -40,7 +40,7 @@ using EvoTrees: fit, predict, mle2p_grad_hess, StudentMLE, GaussianMLE, Logistic
         z = randn(n) ./ sqrt.(chi ./ ν)
         obs_mu = mean((ν + 1) .* (ν .- z .^ 2) ./ (ν .+ z .^ 2) .^ 2)
         obs_ls = mean(2 .* z .^ 2 .* ν .* (ν + 1) ./ (ν .+ z .^ 2) .^ 2)
-        _, _, hess_mu, hess_ls = mle2p_grad_hess(StudentMLE, 0.0, 0.0, 0.0, ν)
+        _, _, hess_mu, hess_ls = mle2p_grad_hess(StudentMLE(ν), 0.0, 0.0, 0.0)
         @test hess_mu ≈ obs_mu rtol = 0.02
         @test hess_ls ≈ obs_ls rtol = 0.02
     end
@@ -48,7 +48,7 @@ using EvoTrees: fit, predict, mle2p_grad_hess, StudentMLE, GaussianMLE, Logistic
     @testset "kernel: hessians stay positive (get_gain denominator)" begin
         # The OBSERVED h_μ turns negative past |z| > √ν. Fisher must not.
         for ν in (2.5, 3.0, 4.0, 8.0), z in (0.0, 1.0, 3.0, 10.0, 100.0)
-            _, _, hess_mu, hess_ls = mle2p_grad_hess(StudentMLE, z, 0.0, 0.0, ν)
+            _, _, hess_mu, hess_ls = mle2p_grad_hess(StudentMLE(ν), z, 0.0, 0.0)
             @test hess_mu > 0
             @test hess_ls >= 0
             @test isfinite(hess_mu) && isfinite(hess_ls)
@@ -57,8 +57,8 @@ using EvoTrees: fit, predict, mle2p_grad_hess, StudentMLE, GaussianMLE, Logistic
 
     @testset "kernel: ν → ∞ collapses onto GaussianMLE" begin
         for (μ, ls, y) in [(0.1, -0.3, 0.4), (-1.0, 0.2, 2.5), (0.5, 0.5, -0.5)]
-            s = mle2p_grad_hess(StudentMLE, μ, ls, y, 1e9)
-            g = mle2p_grad_hess(GaussianMLE, μ, ls, y)
+            s = mle2p_grad_hess(StudentMLE(1e9), μ, ls, y)
+            g = mle2p_grad_hess(GaussianMLE(), μ, ls, y)
             @test all(isapprox.(s, g; rtol = 1e-5, atol = 1e-9))
         end
     end
@@ -68,36 +68,35 @@ using EvoTrees: fit, predict, mle2p_grad_hess, StudentMLE, GaussianMLE, Logistic
         # Near zero the weight a = (ν+1)/(ν+u) → (ν+1)/ν, so the t score is STEEPER
         # than the Gaussian by 25% at ν=4. The t does not merely clip outliers, it
         # reallocates influence from the tails into the bulk.
-        gs0, = mle2p_grad_hess(StudentMLE, 0.0, 0.0, -0.1, ν)
-        gg0, = mle2p_grad_hess(GaussianMLE, 0.0, 0.0, -0.1)
+        gs0, = mle2p_grad_hess(StudentMLE(ν), 0.0, 0.0, -0.1)
+        gg0, = mle2p_grad_hess(GaussianMLE(), 0.0, 0.0, -0.1)
         @test gs0 / gg0 ≈ (ν + 1) / (ν + 0.01) rtol = 1e-6
 
         # Far out it redescends well below the Gaussian, which grows without bound.
-        gs, = mle2p_grad_hess(StudentMLE, 0.0, 0.0, -20.0, ν)
-        gg, = mle2p_grad_hess(GaussianMLE, 0.0, 0.0, -20.0)
+        gs, = mle2p_grad_hess(StudentMLE(ν), 0.0, 0.0, -20.0)
+        gg, = mle2p_grad_hess(GaussianMLE(), 0.0, 0.0, -20.0)
         @test abs(gs) < abs(gg) / 10
 
         # The score peaks at |z| = √ν with value (ν+1)/(2√ν), then declines. Both
         # follow from d/dz [z(ν+1)/(ν+z²)] = (ν+1)(ν-z²)/(ν+z²)².
         zs = 0.05:0.05:20.0
-        scores = [abs(mle2p_grad_hess(StudentMLE, 0.0, 0.0, -z, ν)[1]) for z in zs]
+        scores = [abs(mle2p_grad_hess(StudentMLE(ν), 0.0, 0.0, -z)[1]) for z in zs]
         @test zs[argmax(scores)] ≈ sqrt(ν) atol = 0.05
         @test maximum(scores) ≈ (ν + 1) / (2 * sqrt(ν)) rtol = 1e-3
         @test issorted(scores[argmax(scores):end]; rev = true)
     end
 
-    @testset "kernel: ν is only passed to StudentMLE" begin
-        # Gaussian / Logistic get no extra arguments, in the gradient or in the metric.
+    @testset "kernel: ν is only held by StudentMLE" begin
+        # Gaussian / Logistic carry no parameters, in the gradient or in the metric.
         params = EvoTreeMLE(; loss=:student_mle, nu=5.0)
+        @test EvoTrees.build_loss(params) === StudentMLE(5.0)
+        @test EvoTrees.build_loss(GaussianMLE, params) === GaussianMLE()
+        @test EvoTrees.build_loss(LogisticMLE, params) === LogisticMLE()
         @test EvoTrees._loss_params(GaussianMLE, params) == (;)
         @test EvoTrees._loss_params(StudentMLE, params) == (nu=5.0,)
-        @test EvoTrees._loss_args(GaussianMLE, params, Float32) == ()
-        @test EvoTrees._loss_args(LogisticMLE, params, Float32) == ()
-        @test EvoTrees._loss_args(StudentMLE, params, Float32) === (5.0f0,)
-        @test EvoTrees._metric_args(GaussianMLE, Float64; nu=5.0) == ()
-        @test EvoTrees._metric_args(LogisticMLE, Float64; nu=5.0) == ()
-        @test EvoTrees._metric_args(StudentMLE, Float64; nu=5.0) ==
-              (5.0, EvoTrees._student_const(5.0))
+        @test EvoTrees._metric_args(GaussianMLE(), Float64) == ()
+        @test EvoTrees._metric_args(LogisticMLE(), Float64) == ()
+        @test EvoTrees._metric_args(StudentMLE(5.0), Float64) == (EvoTrees._student_const(5.0),)
     end
 
     ##########################################################################

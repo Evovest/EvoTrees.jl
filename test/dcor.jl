@@ -860,7 +860,7 @@ end
         for (L, loss, mL, p1, yy) in cases, within in (false, true)
             params = L == EvoTrees.GaussianMLE ?
                      EvoTreeMLE(loss=loss, ctrl_lambda=2.0, ctrl_within_group=within) :
-                     EvoTreeRegressor(loss=loss, ctrl_lambda=2.0, ctrl_within_group=within)
+                     EvoTreeRegressor(loss=loss, ctrl_lambda=2.0, ctrl_within_group=within, rho=1.3)
             # the default metric is the one that includes the penalty
             feval = EvoTrees.metric_dict[params.metric]
             @test feval === EvoTrees._own_metric(L)

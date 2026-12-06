@@ -1,28 +1,29 @@
-@inline _metric_value(::Type{MSE}, pk, yk, alpha) = (pk - yk)^2
-@inline _metric_value(::Type{MAE}, pk, yk, alpha) = abs(pk - yk)
+@inline _metric_value(::MSE, pk, yk) = (pk - yk)^2
+@inline _metric_value(::MAE, pk, yk) = abs(pk - yk)
 
-@inline function _metric_value(::Type{Quantile}, pk, yk, alpha)
+@inline function _metric_value(loss::Quantile, pk, yk)
+    alpha = oftype(pk, loss.alpha)
     return alpha * max(yk - pk, zero(pk)) + (1 - alpha) * max(pk - yk, zero(pk))
 end
 
-@inline function _metric_value(::Type{LogLoss}, pk, yk, alpha)
+@inline function _metric_value(::LogLoss, pk, yk)
     pred = sigmoid(pk)
     return -yk * log(pred) + (yk - 1) * log(1 - pred)
 end
 
-@inline function _metric_value(::Type{Poisson}, pk, yk, alpha)
+@inline function _metric_value(::Poisson, pk, yk)
     pred = exp(pk)
     ϵ = eps(typeof(pk)(1e-7))
     return 2 * (yk * log(yk / pred + ϵ) + pred - yk)
 end
 
-@inline function _metric_value(::Type{Gamma}, pk, yk, alpha)
+@inline function _metric_value(::Gamma, pk, yk)
     pred = exp(pk)
     return 2 * (log(pred / yk) + yk / pred - 1)
 end
 
-@inline function _metric_value(::Type{Tweedie}, pk, yk, alpha)
-    rho = oftype(pk, 1.5)
+@inline function _metric_value(loss::Tweedie, pk, yk)
+    rho = oftype(pk, loss.rho)
     pred = exp(pk)
     return 2 * (yk^(2 - rho) / (1 - rho) / (2 - rho) - yk * pred^(1 - rho) / (1 - rho) + pred^(2 - rho) / (2 - rho))
 end
@@ -32,15 +33,13 @@ function _eval_metric(
     y::AbstractVecOrMat{T},
     w::AbstractVector{T},
     eval::AbstractVector{T},
-    ::Type{M};
-    alpha=0.5,
-    kwargs...
-) where {T,M}
+    loss::LossType,
+) where {T}
     K = size(p, 1)
     @threads for i in eachindex(w)
         acc = zero(T)
         @inbounds for k in 1:K
-            acc += _metric_value(M, p[k, i], _target(y, k, i), alpha)
+            acc += _metric_value(loss, p[k, i], _target(y, k, i))
         end
         eval[i] = w[i] * acc / K
     end
@@ -48,13 +47,13 @@ function _eval_metric(
 end
 
 mse(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; kwargs...) where {T} =
-    _eval_metric(p, y, w, eval, MSE; kwargs...)
+    _eval_metric(p, y, w, eval, MSE())
 rmse(p::AbstractMatrix{T}, y::AbstractVecOrMat, w::AbstractVector, eval::AbstractVector; kwargs...) where {T} =
     sqrt(mse(p, y, w, eval::AbstractVector; kwargs...))
 mae(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; kwargs...) where {T} =
-    _eval_metric(p, y, w, eval, MAE; kwargs...)
+    _eval_metric(p, y, w, eval, MAE())
 logloss(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; kwargs...) where {T} =
-    _eval_metric(p, y, w, eval, LogLoss; kwargs...)
+    _eval_metric(p, y, w, eval, LogLoss())
 
 function mlogloss(
     p::AbstractMatrix{T},
@@ -75,51 +74,51 @@ function mlogloss(
 end
 
 poisson(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; kwargs...) where {T} =
-    _eval_metric(p, y, w, eval, Poisson; kwargs...)
+    _eval_metric(p, y, w, eval, Poisson())
 gamma(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; kwargs...) where {T} =
-    _eval_metric(p, y, w, eval, Gamma; kwargs...)
-tweedie(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; kwargs...) where {T} =
-    _eval_metric(p, y, w, eval, Tweedie; kwargs...)
-wmae(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; kwargs...) where {T} =
-    _eval_metric(p, y, w, eval, Quantile; kwargs...)
+    _eval_metric(p, y, w, eval, Gamma())
+tweedie(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; loss=Tweedie(1.5), kwargs...) where {T} =
+    _eval_metric(p, y, w, eval, loss)
+wmae(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; loss=Quantile(0.5), kwargs...) where {T} =
+    _eval_metric(p, y, w, eval, loss)
 
-@inline function _mle2p_metric_value(::Type{GaussianMLE}, loc, scale_raw, y)
+@inline function _mle2p_metric_value(::GaussianMLE, loc, scale_raw, y)
     scale = exp(scale_raw)
     return -(log(scale) + (y - loc)^2 / (2 * scale^2))
 end
-@inline function _mle2p_metric_value(::Type{LogisticMLE}, loc, scale_raw, y)
+@inline function _mle2p_metric_value(::LogisticMLE, loc, scale_raw, y)
     scale = exp(scale_raw)
     z = (y - loc) / scale
     az = abs(z)
     return -log(scale) - az - 2 * log1p(exp(-az))
 end
-@inline function _mle2p_metric_value(::Type{StudentMLE}, μ, ls, yt, ν, cst)
+@inline function _mle2p_metric_value(loss::StudentMLE, μ, ls, yt, cst)
+    ν = oftype(μ, loss.nu)
     u = (yt - μ)^2 * exp(-2 * ls)
     return cst - ls - (ν + 1) / 2 * log1p(u / ν)
 end
 
 _student_const(ν) = loggamma((ν + 1) / 2) - loggamma(ν / 2) - 0.5 * log(ν * π)
 
-# Extra metric parameters, built once per call from the metric kwargs and splatted after `y`
-# in the per-observation function. None by default; StudentMLE takes (ν, cst), with
-# cst = _student_const(ν) computed on the host (`loggamma` has no device implementation).
-@inline _metric_args(::Type{M}, ::Type{T}; kwargs...) where {M,T} = ()
-@inline _metric_args(::Type{StudentMLE}, ::Type{T}; nu, kwargs...) where {T} = (T(nu), T(_student_const(nu)))
+# Constants a metric precomputes once per call on the host, splatted after `y` in the
+# per-observation function. None by default; StudentMLE takes `_student_const(ν)`, which
+# needs `loggamma` and so has no device implementation.
+@inline _metric_args(::LossType, ::Type{T}) where {T} = ()
+@inline _metric_args(loss::StudentMLE, ::Type{T}) where {T} = (T(_student_const(Float64(loss.nu))),)
 
 function _eval_mle2p_metric(
     p::AbstractMatrix{T},
     y::AbstractVecOrMat{T},
     w::AbstractVector{T},
     eval::AbstractVector{T},
-    ::Type{M};
-    kwargs...
-) where {T,M<:MLE2P}
+    loss::MLE2P,
+) where {T}
     Y = size(p, 1) ÷ 2
-    args = _metric_args(M, T; kwargs...)
+    args = _metric_args(loss, T)
     @threads for i in eachindex(w)
         acc = zero(T)
         @inbounds for t in 1:Y
-            acc += _mle2p_metric_value(M, p[2t-1, i], p[2t, i], _target(y, t, i), args...)
+            acc += _mle2p_metric_value(loss, p[2t-1, i], p[2t, i], _target(y, t, i), args...)
         end
         eval[i] = w[i] * acc / Y
     end
@@ -127,20 +126,21 @@ function _eval_mle2p_metric(
 end
 
 gaussian_mle(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; kwargs...) where {T} =
-    _eval_mle2p_metric(p, y, w, eval, GaussianMLE; kwargs...)
+    _eval_mle2p_metric(p, y, w, eval, GaussianMLE())
 logistic_mle(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; kwargs...) where {T} =
-    _eval_mle2p_metric(p, y, w, eval, LogisticMLE; kwargs...)
-student_mle(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; kwargs...) where {T} =
-    _eval_mle2p_metric(p, y, w, eval, StudentMLE; kwargs...)
+    _eval_mle2p_metric(p, y, w, eval, LogisticMLE())
+student_mle(p::AbstractMatrix{T}, y::AbstractVecOrMat{T}, w::AbstractVector{T}, eval::AbstractVector{T}; loss::StudentMLE, kwargs...) where {T} =
+    _eval_mle2p_metric(p, y, w, eval, loss)
 
 function multiquantile(
     p::AbstractMatrix{T},
     y::AbstractVector{T},
     w::AbstractVector{T},
     eval::AbstractVector{T};
-    alphas,
+    loss::MultiQuantile,
     kwargs...
 ) where {T}
+    alphas = loss.alphas
     K = length(alphas)
     @assert size(p, 1) == K
     @threads for i in eachindex(y)
@@ -148,8 +148,7 @@ function multiquantile(
         wi = w[i]
         acc = zero(T)
         @inbounds for k in 1:K
-            alpha = alphas[k]
-            acc += _metric_value(Quantile, p[k, i], yi, alpha)
+            acc += _metric_value(Quantile(alphas[k]), p[k, i], yi)
         end
         eval[i] = wi * acc / K
     end
@@ -580,6 +579,16 @@ const metric_dict = Dict(
     :pearson => pearson,
     :pearson_mse => pearson_mse,
 )
+
+# Parameters the callback passes to the eval metric. A metric with parameters of its own gets
+# the instance of its loss, built from the learner like the training loss, so `metric = :tweedie`
+# reads `rho` whatever the training loss.
+_metric_params(feval, params) = (;)
+_metric_params(::typeof(tweedie), params) = (loss=build_loss(Tweedie, params),)
+_metric_params(::typeof(wmae), params) = (loss=build_loss(Quantile, params),)
+_metric_params(::typeof(multiquantile), params) = (loss=build_loss(MultiQuantile, params),)
+_metric_params(::typeof(student_mle), params) = (loss=build_loss(StudentMLE, params),)
+_metric_params(::typeof(ndcg), params) = (ndcg_k=params.ndcg_k,)
 
 is_maximise(::typeof(mse)) = false
 is_maximise(::typeof(rmse)) = false
