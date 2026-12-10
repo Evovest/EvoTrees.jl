@@ -20,12 +20,13 @@ struct ShapTree
 end
 
 """
-    ShapTree(tree::EvoTrees.Tree, feattypes::Vector{Bool})
+    ShapTree(tree::EvoTrees.Tree, feattypes::Vector{Bool}, k::Int=1)
 
 Copy an EvoTrees.Tree into a struct compatible with the linear-tree-shap algorithm.
 `feattypes` is the model's `info[:feattypes]`, so splits are routed as in `predict`.
+The leaf values are those of output `k`, the row `tree.pred[k, :]`.
 """
-function ShapTree(tree::EvoTrees.Tree, feattypes::Vector{Bool})
+function ShapTree(tree::EvoTrees.Tree, feattypes::Vector{Bool}, k::Int=1)
     n = length(tree.feat)
     weights = ones(Float64, n)
     leaf_predictions = zeros(Float64, n)
@@ -82,7 +83,7 @@ function ShapTree(tree::EvoTrees.Tree, feattypes::Vector{Bool})
             # leaf: height = number of distinct seen features
             edge_heights[node] = length(seen_features)
             root_samples = n_node_samples[1]
-            leaf_predictions[node] = tree.pred[1, node] * (n_sample / root_samples)
+            leaf_predictions[node] = tree.pred[k, node] * (n_sample / root_samples)
             return edge_heights[node]
         end
     end
