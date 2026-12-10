@@ -157,13 +157,17 @@ Peng Yu, Chao Xu, Albert Bifet, Jesse Read Linear Tree Shap (2022). In [Proceedi
 """
 function shap(m::EvoTree, data; ntree_limit=length(m.trees))
     x_bin = EvoTrees.binarize(data; feature_names=m.info[:feature_names], edges=m.info[:edges])
-    out = zeros(Float64, size(x_bin))
+    K = Int(m.K)
+    out = zeros(Float64, size(x_bin)..., K)
     feattypes = m.info[:feattypes]
-    for i in 1:ntree_limit
-        tree = ShapTree(m.trees[i], feattypes)
-        inference!(out, tree, x_bin)
+    for k in 1:K
+        out_k = view(out, :, :, k)
+        for i in 1:ntree_limit
+            tree = ShapTree(m.trees[i], feattypes, k)
+            inference!(out_k, tree, x_bin)
+        end
     end
-    return out
+    return K == 1 ? dropdims(out; dims=3) : out
 end
 
 
