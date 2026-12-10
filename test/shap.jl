@@ -5,13 +5,13 @@ using CategoricalArrays
 using EvoTrees
 using EvoTrees: fit, predict, predict_leaf_idx
 
-# Expected raw score that shap values are measured from: the bias plus each tree's
-# cover-weighted mean leaf value.
-function shap_base(m)
-    b = Float64(m.bias[1])
+# Expected raw score of output `k` that shap values are measured from: the bias plus each
+# tree's cover-weighted mean leaf value.
+function shap_base(m, k=1)
+    b = Float64(m.bias[k])
     for tree in m.trees, i in eachindex(tree.split)
         is_leaf = !tree.split[i] && (i == 1 || tree.split[i>>1])
-        is_leaf && (b += tree.pred[1, i] * tree.w[i] / tree.w[1])
+        is_leaf && (b += tree.pred[k, i] * tree.w[i] / tree.w[1])
     end
     return b
 end
