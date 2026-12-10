@@ -22,6 +22,9 @@ function raw_score(m, data, k=1)
     return [m.bias[k] + sum(Float64(m.trees[j].pred[k, leaf[i, j]]) for j in eachindex(m.trees)) for i in axes(leaf, 1)]
 end
 
+softmax_rows(R) = (E = exp.(R .- maximum(R; dims=2)); E ./ sum(E; dims=2))
+mle_link(R) = hcat(R[:, 1], exp.(R[:, 2]))
+
 @testset "shap" begin
 
     Random.seed!(123)
