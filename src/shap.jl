@@ -146,7 +146,16 @@ end
 """
     shap(m::EvoTree, data; ntree_limit=length(m.trees))
 
-Returns the shap effect as a Matrix of size `[nobs, features]`.
+Returns the shap effect of each feature on each observation.
+
+For a model with a single output (`m.K == 1`), the result is a `Matrix` of size `[nobs, features]`.
+For a model with `K > 1` outputs, it's an `Array` of size `[nobs, features, K]`, where `[:, :, k]`
+explains output `k`, the `k`-th column of `predict`. This covers `EvoTreeClassifier` (one output per
+class), `EvoTreeGaussian` and `EvoTreeMLE` (location and scale), and models fitted on several targets.
+
+The effects explain the raw score of each output, the bias plus the leaf values of the trees, before
+the link that `predict` applies: the log-odds for `:logloss`, the unnormalized log-probability of
+each class for `EvoTreeClassifier`, and the log of the scale for `EvoTreeGaussian` and `EvoTreeMLE`.
 
 It's based on an implementation of Linear TreeShap by Yu et al. (2022). It computes exact Shapley values for decision trees in O(LD) time.
 It was originally ported from this [repo](https://github.com/yupbank/linear_tree_shap).
