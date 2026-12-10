@@ -48,6 +48,7 @@ mle_link(R) = hcat(R[:, 1], exp.(R[:, 2]))
         feature_names = filter(!=(:y), collect(keys(data)))
         m = fit(config, data; target_name=:y, feature_names)
         S = EvoTrees.shap(m, data)
+        @test S isa Matrix{Float64}
         @test size(S) == (nobs, length(feature_names))
         raw = raw_score(m, data)
         loss == :mse && @test raw ≈ predict(m, data) rtol = 1e-5
