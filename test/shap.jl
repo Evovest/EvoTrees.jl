@@ -16,10 +16,10 @@ function shap_base(m, k=1)
     return b
 end
 
-# Raw (link scale) score of each row, from the leaves predict routes it to.
-function raw_score(m, data)
+# Raw (link scale) score of output `k` for each row, from the leaves `predict` routes it to.
+function raw_score(m, data, k=1)
     leaf = predict_leaf_idx(m, data)
-    return [m.bias[1] + sum(Float64(m.trees[j].pred[1, leaf[i, j]]) for j in eachindex(m.trees)) for i in axes(leaf, 1)]
+    return [m.bias[k] + sum(Float64(m.trees[j].pred[k, leaf[i, j]]) for j in eachindex(m.trees)) for i in axes(leaf, 1)]
 end
 
 @testset "shap" begin
