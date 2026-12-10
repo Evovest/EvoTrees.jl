@@ -56,4 +56,32 @@ mle_link(R) = hcat(R[:, 1], exp.(R[:, 2]))
         @test maximum(abs.(raw .- (shap_base(m) .+ vec(sum(S; dims=2))))) < 1e-4
     end
 
+    # Models with K > 1 outputs get one [nobs, features] slice per output, slice k explaining
+    # the raw score behind column k of `predict`.
+    y2 = x2 .- 0.5 .* x1 .+ 0.1 .* randn(nobs)
+    q1, q2 = quantile(y, [1 / 3, 2 / 3])
+    cls = [v < q1 ? "a" : v < q2 ? "b" : "c" for v in y]
+    kw = (nrounds=10, max_depth=4, eta=0.3, nbins=16)
+    multi_cases = [
+        ("classifier", EvoTreeClassifier(; kw...), (x1=x1, x2=x2, c=categorical(lev), y=cls), :y, softmax_rows),
+        ("gaussian", EvoTreeGaussian(; kw...), (x1=x1, x2=x2, c=categorical(lev), y=y), :y, mle_link),
+        ("logistic_mle", EvoTreeMLE(; loss=:logistic_mle, kw...), (x1=x1, x2=x2, c=categorical(lev), y=y), :y, mle_link),
+        ("multi-target mse", EvoTreeRegressor(; loss=:mse, kw...), (x1=x1, x2=x2, c=categorical(lev), y=y, y2=y2), [:y, :y2], identity),
+        ("multiquantile", EvoTreeRegressor(; loss=:multiquantile, alphas=[0.2, 0.5, 0.8], kw...), (x1=x1, x2=x2, c=categorical(lev), y=y), :y, identity),
+    ]
+
+    @testset "one slice per output: $name" for (name, config, data, target_name, link) in multi_cases
+        feature_names = [:x1, :x2, :c]
+        m = fit(config, data; target_name, feature_names)
+        K = Int(m.K)
+        @test K > 1
+        S = EvoTrees.shap(m, data)
+        @test size(S) == (nobs, length(feature_names), K)
+        raw = reduce(hcat, [raw_score(m, data, k) for k in 1:K])
+        @test link(raw) ≈ predict(m, data) atol = 1e-5
+        for k in 1:K
+            @test maximum(abs.(raw[:, k] .- (shap_base(m, k) .+ vec(sum(S[:, :, k]; dims=2))))) < 1e-4
+        end
+    end
+
 end
