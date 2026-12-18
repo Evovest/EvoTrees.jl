@@ -141,6 +141,8 @@ It computes exact Shapley values for decision trees in O(LD) time.
 shap_effects = EvoTrees.shap(m, dtrain)
 ```
 
+The result is a `[nobs, features]` matrix for a single-output model. A model with `K > 1` outputs, such as `EvoTreeClassifier`, `EvoTreeGaussian` or `EvoTreeMLE`, gets a `[nobs, features, K]` array, where `shap_effects[:, :, k]` explains the raw score of the `k`-th output.
+
 #### Reference
 
 Peng Yu, Chao Xu, Albert Bifet, Jesse Read Linear Tree Shap (2022). In [Proceedings of 36th Conference on Neural Information Processing Systems](https://openreview.net/forum?id=OzbkiUo24g).

@@ -20,12 +20,13 @@ struct ShapTree
 end
 
 """
-    ShapTree(tree::EvoTrees.Tree, feattypes::Vector{Bool})
+    ShapTree(tree::EvoTrees.Tree, feattypes::Vector{Bool}, k::Int=1)
 
 Copy an EvoTrees.Tree into a struct compatible with the linear-tree-shap algorithm.
 `feattypes` is the model's `info[:feattypes]`, so splits are routed as in `predict`.
+The leaf values are those of output `k`, the row `tree.pred[k, :]`.
 """
-function ShapTree(tree::EvoTrees.Tree, feattypes::Vector{Bool})
+function ShapTree(tree::EvoTrees.Tree, feattypes::Vector{Bool}, k::Int=1)
     n = length(tree.feat)
     weights = ones(Float64, n)
     leaf_predictions = zeros(Float64, n)
@@ -82,7 +83,7 @@ function ShapTree(tree::EvoTrees.Tree, feattypes::Vector{Bool})
             # leaf: height = number of distinct seen features
             edge_heights[node] = length(seen_features)
             root_samples = n_node_samples[1]
-            leaf_predictions[node] = tree.pred[1, node] * (n_sample / root_samples)
+            leaf_predictions[node] = tree.pred[k, node] * (n_sample / root_samples)
             return edge_heights[node]
         end
     end
@@ -145,7 +146,16 @@ end
 """
     shap(m::EvoTree, data; ntree_limit=length(m.trees))
 
-Returns the shap effect as a Matrix of size `[nobs, features]`.
+Returns the shap effect of each feature on each observation.
+
+For a model with a single output (`m.K == 1`), the result is a `Matrix` of size `[nobs, features]`.
+For a model with `K > 1` outputs, it's an `Array` of size `[nobs, features, K]`, where `[:, :, k]`
+explains output `k`, the `k`-th column of `predict`. This covers `EvoTreeClassifier` (one output per
+class), `EvoTreeGaussian` and `EvoTreeMLE` (location and scale), and models fitted on several targets.
+
+The effects explain the raw score of each output, the bias plus the leaf values of the trees, before
+the link that `predict` applies: the log-odds for `:logloss`, the unnormalized log-probability of
+each class for `EvoTreeClassifier`, and the log of the scale for `EvoTreeGaussian` and `EvoTreeMLE`.
 
 It's based on an implementation of Linear TreeShap by Yu et al. (2022). It computes exact Shapley values for decision trees in O(LD) time.
 It was originally ported from this [repo](https://github.com/yupbank/linear_tree_shap).
@@ -156,13 +166,17 @@ Peng Yu, Chao Xu, Albert Bifet, Jesse Read Linear Tree Shap (2022). In [Proceedi
 """
 function shap(m::EvoTree, data; ntree_limit=length(m.trees))
     x_bin = EvoTrees.binarize(data; feature_names=m.info[:feature_names], edges=m.info[:edges])
-    out = zeros(Float64, size(x_bin))
+    K = Int(m.K)
+    out = zeros(Float64, size(x_bin)..., K)
     feattypes = m.info[:feattypes]
-    for i in 1:ntree_limit
-        tree = ShapTree(m.trees[i], feattypes)
-        inference!(out, tree, x_bin)
+    for k in 1:K
+        out_k = view(out, :, :, k)
+        for i in 1:ntree_limit
+            tree = ShapTree(m.trees[i], feattypes, k)
+            inference!(out_k, tree, x_bin)
+        end
     end
-    return out
+    return K == 1 ? dropdims(out; dims=3) : out
 end
 
 
