@@ -351,21 +351,85 @@ function pred_scalar(∑::AbstractVector{T}, ::Type{L}, params::EvoTypes) where 
     return params.eta / params.bagging_size * ∑[1] / max(ϵ, (∑[3] + params.lambda * ∑[3] + params.L2))
 end
 
+# Self-contained weighted quantile: fast-paths uniform weights to O(n) Statistics.quantile,
+# and otherwise returns the exact weighted pinball minimizer without StatsBase.Weights.
+function _weighted_quantile(v::AbstractVector, w::AbstractVector, p::Real)
+    n = length(v)
+    n == 1 && return Float64(first(v))
+    w1 = first(w)
+    if all(==(w1), w)
+        return Float64(Statistics.quantile(v, p))
+    end
+    ord = sortperm(v)
+    sw = 0.0
+    @inbounds for i in ord
+        sw += Float64(w[i])
+    end
+    target = Float64(p) * sw
+    cum = 0.0
+    @inbounds for k in 1:n
+        i = ord[k]
+        cum += Float64(w[i])
+        if cum > target
+            return Float64(v[i])
+        elseif cum == target && k < n
+            return 0.5 * (Float64(v[i]) + Float64(v[ord[k+1]]))
+        end
+    end
+    return Float64(v[ord[n]])
+end
+
+function _weighted_quantile(v::AbstractVector, w::AbstractVector, ps::AbstractVector{<:Real})
+    n = length(v)
+    n == 1 && return fill(Float64(first(v)), length(ps))
+    w1 = first(w)
+    if all(==(w1), w)
+        return Float64.(Statistics.quantile(v, ps))
+    end
+    ord = sortperm(v)
+    sw = 0.0
+    @inbounds for i in ord
+        sw += Float64(w[i])
+    end
+    out = Vector{Float64}(undef, length(ps))
+    for (j, p) in enumerate(ps)
+        target = Float64(p) * sw
+        cum = 0.0
+        val = Float64(v[ord[n]])
+        @inbounds for k in 1:n
+            i = ord[k]
+            cum += Float64(w[i])
+            if cum > target
+                val = Float64(v[i])
+                break
+            elseif cum == target && k < n
+                val = 0.5 * (Float64(v[i]) + Float64(v[ord[k+1]]))
+                break
+            end
+        end
+        out[j] = val
+    end
+    return out
+end
+
 # Quantile
 function pred_leaf_cpu!(p::Matrix, n, ∑::AbstractVector{T}, ::Type{L}, params::EvoTypes, ∇, is) where {L<:Quantile,T}
     ϵ = eps(T)
     K = size(p, 1)
-    denom = 1 + params.lambda + params.L2 / ∑[end]
+    denom = max(ϵ, 1 + params.lambda + params.L2 / ∑[end])
+    w = view(∇, 2 * K + 1, is)
     @inbounds for k in 1:K
-        p[k, n] = params.eta / params.bagging_size * quantile(view(∇, K + k, is), params.alpha) / max(ϵ, denom)
+        p[k, n] = params.eta / params.bagging_size * _weighted_quantile(view(∇, K + k, is), w, params.alpha) / denom
     end
 end
 
 # MultiQuantile
 function pred_leaf_cpu!(p::Matrix, n, ∑::AbstractVector{T}, ::Type{L}, params::EvoTypes, ∇, is) where {L<:MultiQuantile,T}
+    ϵ = eps(T)
     K = length(params.alphas)
-    denom = 1 + params.lambda + params.L2 / ∑[end]
+    denom = max(ϵ, 1 + params.lambda + params.L2 / ∑[end])
+    w = view(∇, 2 * K + 1, is)
     @inbounds for k in 1:K
-        p[k, n] = params.eta / params.bagging_size * quantile(view(∇, K + k, is), params.alphas[k]) / denom
+        p[k, n] = params.eta / params.bagging_size * _weighted_quantile(view(∇, K + k, is), w, params.alphas[k]) / denom
     end
 end

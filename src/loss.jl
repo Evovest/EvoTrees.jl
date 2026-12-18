@@ -95,7 +95,8 @@ end
 # weight-scaled by the caller.
 @inline function quantile_grad_diff(pk, yk, alpha)
     diff = yk - pk
-    return (diff > 0 ? alpha : alpha - one(alpha), diff)
+    g = diff > 0 ? alpha : (diff < 0 ? alpha - one(alpha) : zero(alpha))
+    return (g, diff)
 end
 
 # MLogLoss. `isum` is the softmax denominator for observation `i`; it spans all
