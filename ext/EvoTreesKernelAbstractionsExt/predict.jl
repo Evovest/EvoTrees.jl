@@ -180,19 +180,3 @@ function EvoTrees.softmax!(p::CuMatrix{T}) where {T}
     KernelAbstractions.synchronize(backend)
     return nothing
 end
-
-# Quantile - special case where ∇ is passed as argument
-function quantile_gpu(x::AnyCuVector, alpha)
-    x_sort = sort(x)
-    idx = ceil(Int, alpha * length(x_sort))
-    return only(Array(view(x_sort, idx:idx)))
-end
-
-function EvoTrees.pred_leaf_cpu!(p::Matrix, n, ∑::AbstractVector{T}, ::Type{L}, params::EvoTrees.EvoTypes, ∇::CuMatrix, is) where {L<:EvoTrees.Quantile,T}
-    ϵ = eps(T)
-    K = size(p, 1)
-    denom = 1 + params.lambda + params.L2 / ∑[end]
-    @inbounds for k in 1:K
-        p[k, n] = params.eta / params.bagging_size * quantile_gpu(view(∇, K + k, is), params.alpha) / max(ϵ, denom)
-    end
-end

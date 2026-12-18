@@ -51,7 +51,7 @@ function orient_matrix_target(y::AbstractMatrix, nobs::Integer)
 end
 
 """
-    _init_target(::Type{L}, y_train, params, offset, ::Type{T})
+    _init_target(::Type{L}, y_train, w, params, offset, ::Type{T})
 
 Shared (device-agnostic) target/bias initialization: validates the target,
 derives the output dimension `K`, the converted target `y` (host arrays;
@@ -59,12 +59,15 @@ device inits copy to their backend afterwards), and the initial bias `μ`.
 Mutates `offset` in place into link space when provided. Single source of
 truth for CPU (`src/init.jl`) and GPU (`ext/.../init.jl`) initialization.
 """
-function _init_target(::Type{L}, y_train, params, offset, ::Type{T}) where {L,T}
-    if (y_train isa AbstractMatrix) && !(L <: Union{GradientRegression, MLE2P, MAE, Quantile, Cred})
+function _init_target(::Type{L}, y_train, w, params, offset, ::Type{T}) where {L,T}
+    if (y_train isa AbstractMatrix) && (!(L <: Union{GradientRegression, MLE2P, MAE, Quantile, Cred}) || L == MultiQuantile)
         error("Multi-target (matrix target) is supported for gradient-regression losses " *
               "(mse, logloss, poisson, gamma, tweedie), mae, quantile, the MLE losses " *
               "(gaussian_mle, logistic_mle), and credibility losses (cred_var, cred_std). " *
               "Got loss $(params.loss).")
+    end
+    if L <: Quantile && hasproperty(params, :monotone_constraints) && any(!iszero, values(params.monotone_constraints))
+        error("`monotone_constraints` is not supported for `loss = :$(params.loss)`.")
     end
     if eltype(y_train) <: Real
         i = findfirst(!isfinite, y_train)
@@ -197,8 +200,21 @@ function _init_target(::Type{L}, y_train, params, offset, ::Type{T}) where {L,T}
         @assert eltype(y_train) <: Real
         K = length(params.alphas)
         y = T.(y_train)
-        μ = T.(quantile.(Ref(y), params.alphas))
-    elseif L <: Union{MAE,Quantile}
+        wh = w isa Array ? w : Array(w)
+        μ = T.(_weighted_quantile(y, wh, params.alphas))
+    elseif L == Quantile
+        @assert eltype(y_train) <: Real
+        wh = w isa Array ? w : Array(w)
+        if y_train isa AbstractVector
+            K = 1
+            y = T.(y_train)
+            μ = T[_weighted_quantile(y, wh, params.alpha)]
+        else
+            K = size(y_train, 1)
+            y = T.(y_train)
+            μ = T[_weighted_quantile(view(y, k, :), wh, params.alpha) for k in 1:K]
+        end
+    elseif L == MAE
         @assert eltype(y_train) <: Real
         if y_train isa AbstractVector
             K = 1
@@ -428,7 +444,7 @@ function init_core(params::EvoTypes, ::Type{CPU}, data, feature_names, y_train, 
     T = Float32
     L = _loss2type_dict[params.loss]
 
-    K, y, μ, target_levels, target_isordered = _init_target(L, y_train, params, offset, T)
+    K, y, μ, target_levels, target_isordered = _init_target(L, y_train, w, params, offset, T)
     check_ctrl(params, ctrl, L, group)
     ctrl = dcor_cache(params, ctrl, group, w)
 

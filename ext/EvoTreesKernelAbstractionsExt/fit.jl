@@ -152,12 +152,6 @@ function grow_tree!(
 
     backend = KernelAbstractions.get_backend(cache.x_bin)
 
-    ∇_gpu = cache.∇
-    if L <: EvoTrees.MAE
-        ∇_gpu = copy(cache.∇)
-        ∇_gpu[(cache.K+1):(2*cache.K), :] .= 1.0f0
-    end
-
     # Initialize cache arrays
     cache.tree_split_gpu .= false
     cache.tree_cond_bin_gpu .= 0
@@ -178,7 +172,7 @@ function grow_tree!(
 
     # Root node processing
     EvoTrees.update_hist!(
-        cache.h∇, ∇_gpu, cache.x_bin, cache.nidx, cache.js, is,
+        cache.h∇, cache.∇, cache.x_bin, cache.nidx, cache.js, is,
         view(cache.anodes_gpu, 1:1), cache.K, cache.target_mask_buf, backend,
     )
 
@@ -224,7 +218,7 @@ function grow_tree!(
             # Build histograms for smaller children
             if build_count_val > 0
                 EvoTrees.update_hist!(
-                    cache.h∇, ∇_gpu, cache.x_bin, cache.nidx, cache.js, is,
+                    cache.h∇, cache.∇, cache.x_bin, cache.nidx, cache.js, is,
                     view(cache.build_nodes_gpu, 1:build_count_val),
                     cache.K, cache.target_mask_buf, backend,
                 )

@@ -301,6 +301,54 @@ end
     @test !any(isnan.(preds))
 end
 
+@testset "EvoTreeRegressor - Quantile / MultiQuantile invariants" begin
+    # 1. Quantile bias init uses weighted quantile (not mean)
+    y_skew = Float32[0, 0, 0, 0, 0, 0, 0, 0, 10, 100]
+    x_skew = reshape(Float32.(1:10), :, 1)
+    w_skew = Float32[1, 1, 1, 1, 1, 1, 1, 1, 1, 20]
+
+    m_q = fit(EvoTreeRegressor(loss=:quantile, alpha=0.5, nrounds=0); x_train=x_skew, y_train=y_skew, verbosity=0)
+    @test m_q.bias[1] ≈ 0.0f0
+
+    m_qw = fit(EvoTreeRegressor(loss=:quantile, alpha=0.5, nrounds=0); x_train=x_skew, y_train=y_skew, w_train=w_skew, verbosity=0)
+    @test m_qw.bias[1] ≈ 100.0f0
+
+    # 2. Leaf predictions respect observation weights
+    x_leaf = reshape(Float32[fill(0.0, 20); fill(1.0, 20)], :, 1)
+    y_leaf = Float32[fill(0.0, 10); fill(10.0, 10); fill(0.0, 10); fill(10.0, 10)]
+    w_leaf = Float32[fill(1.0, 10); fill(10.0, 10); fill(10.0, 10); fill(1.0, 10)]
+
+    cfg_q = EvoTreeRegressor(loss=:quantile, alpha=0.5, nrounds=10, eta=0.5, max_depth=2, L2=0.0, seed=1)
+    m_leaf_q = fit(cfg_q; x_train=x_leaf, y_train=y_leaf, w_train=w_leaf, verbosity=0)
+    p_leaf_q = predict(m_leaf_q, Float32[0.0;; 1.0]')
+    @test p_leaf_q[1] > p_leaf_q[2] + 5.0f0
+
+    cfg_mq = EvoTreeRegressor(loss=:multiquantile, alphas=[0.2, 0.5, 0.8], nrounds=10, eta=0.5, max_depth=2, L2=0.0, seed=1)
+    m_leaf_mq = fit(cfg_mq; x_train=x_leaf, y_train=y_leaf, w_train=w_leaf, verbosity=0)
+    p_leaf_mq = predict(m_leaf_mq, Float32[0.0;; 1.0]')
+    @test p_leaf_mq[1, 2] > p_leaf_mq[2, 2] + 5.0f0
+
+    # 3. Exact tie returns zero subgradient
+    g_tie, d_tie = EvoTrees.quantile_grad_diff(1.5f0, 1.5f0, 0.9f0)
+    @test g_tie == 0.0f0 && d_tie == 0.0f0
+
+    # 4. MultiQuantile rejects matrix target cleanly
+    @test_throws ErrorException fit(
+        EvoTreeRegressor(loss=:multiquantile, alphas=[0.2, 0.8], nrounds=1);
+        x_train=x_skew, y_train=hcat(y_skew, y_skew), verbosity=0,
+    )
+
+    # 5. Monotone constraints rejected cleanly for Quantile and MultiQuantile
+    @test_throws ErrorException fit(
+        EvoTreeRegressor(loss=:quantile, alpha=0.5, nrounds=1, monotone_constraints=Dict(1 => 1));
+        x_train=x_skew, y_train=y_skew, verbosity=0,
+    )
+    @test_throws ErrorException fit(
+        EvoTreeRegressor(loss=:multiquantile, alphas=[0.2, 0.8], nrounds=1, monotone_constraints=Dict(1 => -1));
+        x_train=x_skew, y_train=y_skew, verbosity=0,
+    )
+end
+
 @testset "EvoTreeCount - Count" begin
     params1 = EvoTreeCount(
         nrounds=100,

@@ -1,7 +1,7 @@
 # Exploring a credibility-based approach for tree-gain estimation
 
 
-> The motivation for this experiment was to explore an alternative to gradient-based gain measure by integrating the volatility of split candidates to identify the best node split.
+> The motivation for this experiment was to explore an alternative to gradient-based gain measure by integrating the volatility of split candidates to identify the best node split. For the full mathematical specification and design rationale, see [Credibility loss design](../cred-design.md).
 
 ## Review of key gradient-based MSE characteristics
 
@@ -48,15 +48,15 @@ The credibility-based takes a loss function agnostic approach, and view the gain
 Example, if a child has a mean residual of *2.0*, credibility of 0.5 and 100 observations, the resulting gain is: `2.0 * 0.5 * 100 = 100.0`, where `2.0 * 0.5` corresponds to the credibility adjusted prediction.
 
 VHM is estimated as the square of the mean of the spread between observed values and predictions:
-- `VHM = E[X] = mean(y - p)`
+- `VHM = E[X]² = mean(y - p)²`
 
-EVPV is estimated as the variance of the observations. This value can be derived from the aggregation of the first and second moment of the individual observations:
+EVPV is estimated as the variance of the observations, stabilized toward the parent node's variance for small children. This value can be derived from the aggregation of the first and second moment of the individual observations:
 - `EVPV = E[(x - μ)²] = E[X²] - E²[X]`
 
 ## Credibility-based losses in EvoTrees
-Two credibility-based losses are supported in `EvoTreeRegressor`:
- - **cred_var**: `VHM / (VHM + EVPV)`
- - **cred_std**: `sqrt(VHM) / (sqrt(VHM) + sqrt(EVPV))`
+Two credibility-based losses are supported in `EvoTreeRegressor`, sharing unshrunk MSE-style mean leaf updates (`m1 / (w + lambda * w + L2)`) while differing in how volatility enters the split gain:
+ - **cred_var**: `Z = VHM / (VHM + EVPV)`, node score `Z * w * σ_parent / (1 + lambda + L2 / w)` (scales as `σ_parent * w * μ² / σ²` at low SNR — inverse-variance weighting)
+ - **cred_std**: `Z = sqrt(VHM) / (sqrt(VHM) + sqrt(EVPV))`, node score `Z * |m1| / (1 + lambda + L2 / w)` (scales as `w * μ² / σ` at low SNR — inverse-std weighting)
 
 Just like the gradient-based MSE error, the gain grows linearly with the number of observations, all other things being equal.
 However, a smaller volatility results in an increased gain, as shown in 2nd vs 1st row.
