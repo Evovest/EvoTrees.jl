@@ -185,8 +185,8 @@ A model type for constructing a EvoTreeRegressor, based on [EvoTrees.jl](https:/
   - `:tweedie`
   - `:quantile`
   - `:multiquantile`
-  - `:cred_var`: **experimental** credibility-based gains, derived from ratio of spread to process variance.
-  - `:cred_std`: **experimental** credibility-based gains, derived from ratio of spread to process std deviation.
+  - `:cred_var`: credibility-based gains with inverse-variance (`1 / σ²`) volatility weighting. Defaults to `metric = :mse`.
+  - `:cred_std`: credibility-based gains with inverse-std (`1 / σ`) volatility weighting. Defaults to `metric = :mse`.
   - `:lambdarank`: ranking objective. Pairwise within each query, weighted by the NDCG change a swap would cause. Requires groups, so it is only available through `EvoTrees.fit`, not through the MLJ interface, which has no way to pass them.
   - `:xendcg`: listwise ranking objective (XE-NDCG). Cross-entropy between the softmax of each query's scores and a target proportional to `2^rel - 1/2`. Requires groups, so like `:lambdarank` it is only available through `EvoTrees.fit`.
   - `:pearson`: Pearson correlation within each group. Each group's centred prediction is fitted to its standardised target by squared error, one output per target column. Ranking the target within each group first gives a Spearman-style variant. Requires groups, so like `:lambdarank` it is only available through `EvoTrees.fit`.
@@ -225,7 +225,7 @@ A model type for constructing a EvoTreeRegressor, based on [EvoTrees.jl](https:/
 - `colsample=1.0`:        Proportion of columns / features that are sampled at each iteration to build the tree. Should be in `]0, 1]`.
 - `nbins=64`:             Number of bins into which each feature is quantized. Buckets are defined based on quantiles, hence resulting in equal weight bins. Should be between 2 and 255.
 - `monotone_constraints=Dict{Int, Int}()`: Specify monotonic constraints using a dict where the key is the feature index and the value the applicable constraint (-1=decreasing, 0=none, 1=increasing). 
-  Only `:linear`, `:logistic`, `:gamma` and `tweedie` losses are supported at the moment.
+  Supported for gradient-regression (`:mse`, `:logloss`, `:poisson`, `:gamma`, `:tweedie`) and credibility (`:cred_std`, `:cred_var`) losses.
 - `tree_type=:binary`    Tree structure to be used. One of:
   - `:binary`:       Each node of a tree is grown independently. Tree are built depthwise until max depth is reach or if min weight or gain (see `gamma`) stops further node splits.  
   - `:oblivious`:    A common splitting condition is imposed to all nodes of a given depth. 

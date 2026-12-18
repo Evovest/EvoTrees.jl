@@ -272,7 +272,14 @@ end
 @inline check_monotone(::Type{EvoTrees.MLogLoss}, constraint, args...) = false
 @inline check_monotone(::Type{EvoTrees.MAE}, constraint, args...) = false
 @inline check_monotone(::Type{<:EvoTrees.Quantile}, constraint, args...) = false
-@inline check_monotone(::Type{L}, constraint, args...) where {L<:EvoTrees.Cred} = false
+@inline function check_monotone(::Type{L}, constraint, g_l, h_l, g_r, h_r, w_l, w_r, lambda, L2, ε) where {L<:EvoTrees.Cred}
+    constraint == 0 && return false
+    d_l = max(w_l + lambda * w_l + L2, ε)
+    d_r = max(w_r + lambda * w_r + L2, ε)
+    pred_l = g_l / d_l
+    pred_r = g_r / d_r
+    return (constraint == -1 && pred_l <= pred_r) || (constraint == 1 && pred_l >= pred_r)
+end
 
 """
     _eval_split_bin(L, h∇, nodes_sum, node, f, b, ...) -> (gain, acc1, acc2, accw)

@@ -295,15 +295,19 @@ end
 
 # Cred predictions
 function pred_leaf_cpu!(p::Matrix, n, ∑::AbstractVector{T}, ::Type{L}, params::EvoTypes) where {L<:Cred,T}
+    ϵ = eps(T)
     K = size(p, 1)
     w = ∑[end]
+    denom = max(ϵ, w + params.lambda * w + params.L2)
     @inbounds for k in 1:K
-        p[k, n] = params.eta / params.bagging_size * ∑[k] / (w + params.L2)
+        p[k, n] = params.eta / params.bagging_size * ∑[k] / denom
     end
     return nothing
 end
 function pred_scalar(∑::AbstractVector{T}, ::Type{L}, params::EvoTypes) where {L<:Cred,T}
-    return params.eta / params.bagging_size * ∑[1] / (∑[3] + params.L2)
+    ϵ = eps(T)
+    w = ∑[end]
+    return params.eta / params.bagging_size * ∑[1] / max(ϵ, w + params.lambda * w + params.L2)
 end
 
 # prediction in Leaf - MLE2P

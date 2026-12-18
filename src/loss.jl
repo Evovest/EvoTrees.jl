@@ -641,7 +641,7 @@ function update_grads!(∇::Matrix{T}, p::Matrix{T}, y::Vector{T}, ::Type{MultiQ
     end
 end
 
-# Credibility-based
+# Credibility-based (`:cred_std`, `:cred_var`). See docs/src/cred-design.md.
 function update_grads!(∇::Matrix{T}, p::Matrix{T}, y::AbstractVecOrMat, ::Type{<:Cred}, params::EvoTypes) where {T}
     K = size(p, 1)
     w_row = 2 * K + 1
@@ -751,16 +751,19 @@ end
 
 # CredVar: ratio of variance
 # VHM = E²[X] = (m1 / w)²
-# EVPV = E[X^2] - E²[X] = m2 / w - VHM
+# EVPV = E[X²] - E²[X] = m2 / w - VHM
 @inline function _cred_Z(::Type{CredVar}, m1, m2, w, ϵ)
     VHM = (m1 / w)^2
-    EVPV = max(ϵ, m2 / w - VHM)
-    return VHM / (VHM + EVPV)
+    EVPV = max(zero(VHM), m2 / w - VHM)
+    denom = VHM + EVPV
+    return denom > 0 ? VHM / denom : zero(VHM)
 end
 
 # CredStd: ratio of std dev
 @inline function _cred_Z(::Type{CredStd}, m1, m2, w, ϵ)
     VHM = (m1 / w)^2
-    EVPV = max(ϵ, m2 / w - VHM)
-    return sqrt(VHM) / (sqrt(VHM) + sqrt(EVPV))
+    EVPV = max(zero(VHM), m2 / w - VHM)
+    s = sqrt(VHM)
+    denom = s + sqrt(EVPV)
+    return denom > 0 ? s / denom : zero(VHM)
 end

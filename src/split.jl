@@ -1,7 +1,34 @@
 @inline _term_gh(g, h, w, lambda, L2, ϵ) = g^2 / max(ϵ, h + lambda * w + L2) / 2
 @inline _term_shift(g, w, μp, d) = abs(g / w - μp) * w / d
-@inline _term_cred(::Type{L}, m1, m2, w, L2, ϵ) where {L<:Cred} =
-    _cred_Z(L, m1, m2, w, ϵ) * abs(m1) / (1 + L2 / w)
+
+# Prior weight shrinking child variance toward parent variance to stabilize tiny leaves
+# and zero-variance ties while preserving scale equivariance across target magnitudes.
+@inline _cred_prior_weight(w_p) = min(oftype(w_p, 0.5), oftype(w_p, 0.05) * w_p)
+
+@inline function _cred_evpv(m2, w, vhm, var_p, ν0)
+    var_c = max(zero(w), m2 / w - vhm)
+    return (w * var_c + ν0 * var_p) / (w + ν0)
+end
+
+@inline function _term_cred(::Type{CredStd}, m1, m2, w, var_p, σ_p, ν0, lambda, L2, ϵ)
+    μ = m1 / w
+    aμ = abs(μ)
+    aμ == 0 && return zero(w)
+    evpv = _cred_evpv(m2, w, μ * μ, var_p, ν0)
+    denom = aμ + sqrt(evpv)
+    denom > 0 || return zero(w)
+    return (aμ / denom) * abs(m1) / max(ϵ, one(w) + lambda + L2 / w)
+end
+
+@inline function _term_cred(::Type{CredVar}, m1, m2, w, var_p, σ_p, ν0, lambda, L2, ϵ)
+    μ = m1 / w
+    vhm = μ * μ
+    (vhm == 0 || σ_p == 0) && return zero(w)
+    evpv = _cred_evpv(m2, w, vhm, var_p, ν0)
+    denom = vhm + evpv
+    denom > 0 || return zero(w)
+    return (vhm / denom) * w * σ_p / max(ϵ, one(w) + lambda + L2 / w)
+end
 
 """
     _acc_left!(∑L, h∇, j, bin, n, is_numeric)
@@ -69,10 +96,15 @@ end
 
 @inline function node_gain(::Type{L}, ∑, lambda, L2, ϵ::T) where {T,L<:Cred}
     K = (length(∑) - 1) ÷ 2
-    w = ∑[2K+1]
+    w_p = ∑[2K+1]
+    w_p > 0 || return zero(T)
+    ν0 = _cred_prior_weight(w_p)
     gain = zero(T)
     @inbounds for k in 1:K
-        gain += _term_cred(L, ∑[k], ∑[K+k], w, L2, ϵ)
+        m1, m2 = ∑[k], ∑[K+k]
+        μ = m1 / w_p
+        var_p = max(zero(T), m2 / w_p - μ * μ)
+        gain += _term_cred(L, m1, m2, w_p, var_p, sqrt(var_p), ν0, lambda, L2, ϵ)
     end
     return gain
 end
@@ -89,10 +121,15 @@ end
 Base.@propagate_inbounds node_gain(::Type{L}, nodes_sum, node::Integer, K::Int, lambda, L2, ϵ::T) where {T,L<:Union{MAE,Quantile}} = zero(T)
 
 Base.@propagate_inbounds function node_gain(::Type{L}, nodes_sum, node::Integer, K::Int, lambda, L2, ϵ::T) where {T,L<:Cred}
-    w = nodes_sum[2K+1, node]
+    w_p = nodes_sum[2K+1, node]
+    w_p > 0 || return zero(T)
+    ν0 = _cred_prior_weight(w_p)
     gain = zero(T)
     for k in 1:K
-        gain += _term_cred(L, nodes_sum[k, node], nodes_sum[K+k, node], w, L2, ϵ)
+        m1, m2 = nodes_sum[k, node], nodes_sum[K+k, node]
+        μ = m1 / w_p
+        var_p = max(zero(T), m2 / w_p - μ * μ)
+        gain += _term_cred(L, m1, m2, w_p, var_p, sqrt(var_p), ν0, lambda, L2, ϵ)
     end
     return gain
 end
@@ -131,11 +168,18 @@ end
 
 @inline function split_gain(::Type{L}, ∑, ∑L, w_l::T, w_r::T, lambda, L2, ϵ::T) where {T,L<:Cred}
     K = (length(∑) - 1) ÷ 2
+    w_p = ∑[2K+1]
+    w_p > 0 || return zero(T)
+    ν0 = _cred_prior_weight(w_p)
     gain = zero(T)
     @inbounds for k in 1:K
-        m1l, m2l = ∑L[k], ∑L[K+k]
-        gain += _term_cred(L, m1l, m2l, w_l, L2, ϵ) +
-                _term_cred(L, ∑[k] - m1l, ∑[K+k] - m2l, w_r, L2, ϵ)
+        m1_p, m2_p = ∑[k], ∑[K+k]
+        μ_p = m1_p / w_p
+        var_p = max(zero(T), m2_p / w_p - μ_p * μ_p)
+        σ_p = sqrt(var_p)
+        m1_l, m2_l = ∑L[k], ∑L[K+k]
+        gain += _term_cred(L, m1_l, m2_l, w_l, var_p, σ_p, ν0, lambda, L2, ϵ) +
+                _term_cred(L, m1_p - m1_l, m2_p - m2_l, w_r, var_p, σ_p, ν0, lambda, L2, ϵ)
     end
     return gain
 end
@@ -164,11 +208,18 @@ Base.@propagate_inbounds function split_gain(::Type{L}, nodes_sum, node::Integer
 end
 
 Base.@propagate_inbounds function split_gain(::Type{L}, nodes_sum, node::Integer, sums, col::Integer, K::Int, w_l::T, w_r::T, lambda, L2, ϵ::T) where {T,L<:Cred}
+    w_p = nodes_sum[2K+1, node]
+    w_p > 0 || return zero(T)
+    ν0 = _cred_prior_weight(w_p)
     gain = zero(T)
     for k in 1:K
-        m1l, m2l = sums[k, col], sums[K+k, col]
-        gain += _term_cred(L, m1l, m2l, w_l, L2, ϵ) +
-                _term_cred(L, nodes_sum[k, node] - m1l, nodes_sum[K+k, node] - m2l, w_r, L2, ϵ)
+        m1_p, m2_p = nodes_sum[k, node], nodes_sum[K+k, node]
+        μ_p = m1_p / w_p
+        var_p = max(zero(T), m2_p / w_p - μ_p * μ_p)
+        σ_p = sqrt(var_p)
+        m1_l, m2_l = sums[k, col], sums[K+k, col]
+        gain += _term_cred(L, m1_l, m2_l, w_l, var_p, σ_p, ν0, lambda, L2, ϵ) +
+                _term_cred(L, m1_p - m1_l, m2_p - m2_l, w_r, var_p, σ_p, ν0, lambda, L2, ϵ)
     end
     return gain
 end

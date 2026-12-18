@@ -10,6 +10,7 @@ using Test
 
     @testset "Internal API" begin
         include("core.jl")
+        include("cred.jl")
         include("predict-leaf-idx.jl")
         include("shap.jl")
         include("metrics.jl")

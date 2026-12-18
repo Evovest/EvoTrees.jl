@@ -81,7 +81,7 @@ function EvoTreeRegressor(; kwargs...)
     _metric_list = [:mse, :rmse, :mae, :logloss, :poisson, :gamma, :tweedie, :quantile, :multiquantile, :gini, :ndcg, :pearson, :pearson_mse, :xendcg]
     if isnothing(args[:metric])
         if loss ∈ [:cred_std, :cred_var]
-            metric = :mae
+            metric = :mse
         elseif loss == :lambdarank
             metric = :ndcg
         else
@@ -368,11 +368,7 @@ function EvoTreeMLE(; kwargs...)
 
     _metric_list = [:gaussian_mle, :logistic_mle, :student_mle, :pearson]
     if isnothing(args[:metric])
-        if loss ∈ [:cred_std, :cred_var]
-            metric = :mae
-        else
-            metric = loss
-        end
+        metric = loss
     else
         metric = Symbol(args[:metric])
     end

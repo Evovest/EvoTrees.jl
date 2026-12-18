@@ -9,7 +9,8 @@ pages = [
         "Public" => "api.md",
         "Internals" => "internals.md",
         "Decorrelation design" => "dcov-design.md",
-        "Pearson loss design" => "pearson-design.md"
+        "Pearson loss design" => "pearson-design.md",
+        "Credibility loss design" => "cred-design.md"
     ],
     "Tutorials" => [
         "Regression - Boston" => "tutorials/regression-boston.md",
