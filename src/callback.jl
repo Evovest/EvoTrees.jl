@@ -84,7 +84,7 @@ function CallBack(
     V = device_array_type(device)
     w = isnothing(weight_name) ? device_ones(device, T, nobs) : V{T}(Tables.getcolumn(deval, _weight_name))
     check_eval_data(y, w, nobs)
-    metric_kwargs = _metric_params(params, T, V)
+    metric_kwargs = _metric_params(feval, params)
 
     group_eval = nothing
     if !isnothing(group_name)
@@ -149,7 +149,7 @@ function CallBack(
     V = device_array_type(device)
     w = isnothing(w_eval) ? device_ones(device, T, nobs) : V{T}(w_eval)
     check_eval_data(y, w, nobs)
-    metric_kwargs = _metric_params(params, T, V)
+    metric_kwargs = _metric_params(feval, params)
     gi = isnothing(group_eval) ? nothing : build_group_index(group_eval, nobs, "group_eval")
     isnothing(gi) || (metric_kwargs = merge(metric_kwargs, (group=gi,)))
 

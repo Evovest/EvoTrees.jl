@@ -293,7 +293,7 @@ function grow_tree!(
 
     leaf_nodes = findall(!, tree.split)
 
-    if L <: EvoTrees.Quantile
+    if L <: EvoTrees.QuantileLoss
         cpu_data = (
             nidx=Array(cache.nidx),
             is=Array(is),

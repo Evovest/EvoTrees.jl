@@ -215,6 +215,7 @@ A model type for constructing a EvoTreeRegressor, based on [EvoTrees.jl](https:/
 - `alpha=0.5`:            Loss specific parameter in the [0, 1] range:
                             - `:quantile`: target quantile for the regression.
 - `ndcg_k`:               Truncation rank for `metric = :ndcg` and for the `:lambdarank` objective, that is the `k` of NDCG@k. Must be >= 1. Defaults to no truncation, scoring the full list of each group. Ranking is only available through `EvoTrees.fit`, see `:lambdarank` above.
+- `rho=1.5`:              Power of the Tweedie variance for `loss = :tweedie` and `metric = :tweedie`. Must be strictly between 1 and 2.
 - `ctrl_lambda=0.0`:      Weight of the penalty on the distance covariance between the predictions and the control variables. Must be >= 0. Supported for `:mse`, `:logloss`, `:poisson`, `:gamma`, `:tweedie` and `:pearson`. Controls are passed to `EvoTrees.fit` (`ctrl_name` or `ctrl_train`), not through MLJ.
 - `ctrl_within_group=false`: Whether to compute the penalty within each group (`group_name` or `group_train`) rather than over all observations. Must be `true` to penalise `:pearson`.
 - `max_depth=6`:          Maximum number of splits on a leaf path. Must be >= 1. Depth 1 is a split with 2 leaves.

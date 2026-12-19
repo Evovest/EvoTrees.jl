@@ -76,7 +76,7 @@ function grow_tree!(
         if depth == params.max_depth
             for n ∈ n_current
                 tree.w[n] = last(nodes[n].∑) # set training weights reaching the node
-                if L <: Quantile
+                if L <: QuantileLoss
                     pred_leaf_cpu!(tree.pred, n, nodes[n].∑, L, params, ∇, nodes[n].is)
                 else
                     pred_leaf_cpu!(tree.pred, n, nodes[n].∑, L, params)
@@ -130,7 +130,7 @@ function grow_tree!(
                         push!(n_next, n << 1)
                     end
                 else
-                    if L <: Quantile
+                    if L <: QuantileLoss
                         pred_leaf_cpu!(tree.pred, n, nodes[n].∑, L, params, ∇, nodes[n].is)
                     else
                         pred_leaf_cpu!(tree.pred, n, nodes[n].∑, L, params)
@@ -177,7 +177,7 @@ function grow_otree!(
         if depth == params.max_depth
             for n in n_current
                 tree.w[n] = last(nodes[n].∑) # set training weights reaching the node
-                if L <: Quantile
+                if L <: QuantileLoss
                     pred_leaf_cpu!(tree.pred, n, nodes[n].∑, L, params, ∇, nodes[n].is)
                 else
                     pred_leaf_cpu!(tree.pred, n, nodes[n].∑, L, params)
@@ -253,7 +253,7 @@ function grow_otree!(
                 end
             else
                 for n in n_current
-                    if L <: Quantile
+                    if L <: QuantileLoss
                         pred_leaf_cpu!(tree.pred, n, nodes[n].∑, L, params, ∇, nodes[n].is)
                     else
                         pred_leaf_cpu!(tree.pred, n, nodes[n].∑, L, params)

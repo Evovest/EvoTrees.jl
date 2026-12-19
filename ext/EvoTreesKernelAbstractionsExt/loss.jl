@@ -68,7 +68,7 @@ function EvoTrees.update_grads!(
     ::Type{EvoTrees.Quantile}, params::EvoTrees.EvoTypes;
 ) where {T<:AbstractFloat}
     backend = get_backend(∇)
-    kernel_quantile_∇!(backend)(∇, p, y, T(params.alpha); ndrange=size(p, 2))
+    kernel_quantile_∇!(backend)(∇, p, y, T(EvoTrees.build_loss(EvoTrees.Quantile, params).alpha); ndrange=size(p, 2))
     KernelAbstractions.synchronize(backend)
     return
 end
@@ -92,9 +92,10 @@ function EvoTrees.update_grads!(
     ∇::CuMatrix{T}, p::CuMatrix{T}, y::CuVector{T},
     ::Type{EvoTrees.MultiQuantile}, params::EvoTrees.EvoTypes;
 ) where {T<:AbstractFloat}
-    K = length(params.alphas)
+    loss = EvoTrees.build_loss(EvoTrees.MultiQuantile, params)
+    K = length(loss.alphas)
     backend = get_backend(∇)
-    alphas = _to_device(backend, T.(params.alphas))
+    alphas = _to_device(backend, T.(loss.alphas))
     kernel_multiquantile_∇!(backend)(∇, p, y, alphas, K; ndrange=length(y))
     KernelAbstractions.synchronize(backend)
     return
@@ -137,7 +138,7 @@ end
 # which gives gb == 0, hb == 2 and w == ∇[5, i] -- the layout the previous
 # dedicated single-target kernels wrote by hand.
 ################################################################################
-@kernel function kernel_mle2p_∇!(∇, @Const(p), @Const(y), ::Type{L}, args) where {L<:EvoTrees.MLE2P}
+@kernel function kernel_mle2p_∇!(∇, @Const(p), @Const(y), loss)
     i = @index(Global, Linear)
     @inbounds if i <= size(p, 2)
         Y = size(p, 1) ÷ 2
@@ -146,7 +147,7 @@ end
             gb = 2 * (t - 1)
             hb = 2 * Y + 2 * (t - 1)
             g1, g2, h1, h2 = EvoTrees.mle2p_grad_hess(
-                L, p[2t-1, i], p[2t, i], EvoTrees._target(y, t, i), args...
+                loss, p[2t-1, i], p[2t, i], EvoTrees._target(y, t, i)
             )
             ∇[gb+1, i] = g1 * w
             ∇[gb+2, i] = g2 * w
@@ -160,8 +161,7 @@ function EvoTrees.update_grads!(
     ::Type{L}, params::EvoTrees.EvoTypes;
 ) where {L<:EvoTrees.MLE2P}
     backend = get_backend(∇)
-    args = EvoTrees._loss_args(L, params, eltype(p))
-    kernel_mle2p_∇!(backend)(∇, p, y, L, args; ndrange=size(p, 2))
+    kernel_mle2p_∇!(backend)(∇, p, y, EvoTrees.build_loss(L, params); ndrange=size(p, 2))
     KernelAbstractions.synchronize(backend)
     return
 end
@@ -169,13 +169,13 @@ end
 #####################
 # GradientRegression (mse, logloss, poisson, gamma, tweedie)
 #####################
-@kernel function kernel_gradreg_∇!(∇, @Const(p), @Const(y), ::Type{L}) where {L<:EvoTrees.GradientRegression}
+@kernel function kernel_gradreg_∇!(∇, @Const(p), @Const(y), loss)
     i = @index(Global, Linear)
     @inbounds if i <= size(p, 2)
         K = size(p, 1)
         w = ∇[2*K+1, i]
         for k in 1:K
-            g, h = EvoTrees.gradreg_grad_hess(L, p[k, i], EvoTrees._target(y, k, i))
+            g, h = EvoTrees.gradreg_grad_hess(loss, p[k, i], EvoTrees._target(y, k, i))
             ∇[k, i] = g * w
             ∇[K+k, i] = h * w
         end
@@ -186,7 +186,7 @@ function EvoTrees.update_grads!(
     ::Type{L}, params::EvoTrees.EvoTypes;
 ) where {L<:EvoTrees.GradientRegression}
     backend = get_backend(∇)
-    kernel_gradreg_∇!(backend)(∇, p, y, L; ndrange=size(p, 2))
+    kernel_gradreg_∇!(backend)(∇, p, y, EvoTrees.build_loss(L, params); ndrange=size(p, 2))
     KernelAbstractions.synchronize(backend)
     return
 end

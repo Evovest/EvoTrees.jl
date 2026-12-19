@@ -167,14 +167,14 @@ using EvoTrees: fit, predict, gini_raw, gini_norm
 
         specs = (
             (
-                loss=EvoTrees.GaussianMLE,
+                loss=EvoTrees.GaussianMLE(),
                 lpdf=gaussian_lpdf,
                 fisher=function (_scale_raw, scale)
                     return (1 / scale^2, oftype(scale, 2))
                 end,
             ),
             (
-                loss=EvoTrees.LogisticMLE,
+                loss=EvoTrees.LogisticMLE(),
                 lpdf=logistic_lpdf,
                 fisher=function (_scale_raw, scale)
                     return (1 / (3 * scale^2), (π^2 + 3) / 9)
@@ -261,14 +261,14 @@ using EvoTrees: fit, predict, gini_raw, gini_norm
     @testset "poisson metric with zero counts" begin
 
         for pk in (-1.0, 0.0, 0.5)
-            @test EvoTrees._metric_value(EvoTrees.Poisson, pk, 0.0, 0.5) ≈ 2 * exp(pk)
+            @test EvoTrees._metric_value(EvoTrees.Poisson(), pk, 0.0) ≈ 2 * exp(pk)
         end
 
         dev(y, mu) = 2 * (y * log(y / mu) + mu - y)
         for (pk, y) in ((0.0, 1.0), (0.5, 3.0), (-0.7, 2.0))
-            @test EvoTrees._metric_value(EvoTrees.Poisson, pk, y, 0.5) ≈ dev(y, exp(pk))
+            @test EvoTrees._metric_value(EvoTrees.Poisson(), pk, y) ≈ dev(y, exp(pk))
         end
-        @test EvoTrees._metric_value(EvoTrees.Poisson, log(2.0), 2.0, 0.5) ≈ 0 atol = 1e-12
+        @test EvoTrees._metric_value(EvoTrees.Poisson(), log(2.0), 2.0) ≈ 0 atol = 1e-12
 
         p = zeros(1, 3)
         @test isfinite(EvoTrees.poisson(p, [0.0, 1.0, 2.0], ones(3), zeros(3)))
@@ -284,4 +284,22 @@ using EvoTrees: fit, predict, gini_raw, gini_norm
         @test all(isfinite, m.info[:logger][:metrics])
         @test m.info[:nrounds] == 20
     end
+end
+
+@testset "tweedie metric and gradient with rho" begin
+    dev(y, mu, rho) = 2 * (y^(2 - rho) / (1 - rho) / (2 - rho) - y * mu^(1 - rho) / (1 - rho) + mu^(2 - rho) / (2 - rho))
+    h = 1e-6
+    for rho in (1.2f0, 1.5f0, 1.8f0), (pk, y) in ((0.0, 1.0), (0.5, 3.0), (-0.7, 0.0))
+        @test EvoTrees._metric_value(EvoTrees.Tweedie(rho), pk, y) ≈ dev(y, exp(pk), rho)
+        # the gradient is the derivative of the deviance, the hessian that of the gradient
+        g, hs = EvoTrees.gradreg_grad_hess(EvoTrees.Tweedie(rho), pk, y)
+        dm(q) = EvoTrees._metric_value(EvoTrees.Tweedie(rho), q, y)
+        @test g ≈ (dm(pk + h) - dm(pk - h)) / 2h rtol = 1e-5 atol = 1e-6
+        dg(q) = EvoTrees.gradreg_grad_hess(EvoTrees.Tweedie(rho), q, y)[1]
+        @test hs ≈ (dg(pk + h) - dg(pk - h)) / 2h rtol = 1e-5 atol = 1e-6
+    end
+    p, y = reshape([0.1, -0.3, 0.8], 1, 3), [1.0, 0.0, 2.5]
+    w = ones(3)
+    @test EvoTrees.tweedie(p, y, w, similar(w); loss=EvoTrees.Tweedie(1.3)) ≈ mean(dev.(y, exp.(vec(p)), 1.3f0))
+    @test EvoTrees.tweedie(p, y, w, similar(w)) ≈ mean(dev.(y, exp.(vec(p)), 1.5))
 end

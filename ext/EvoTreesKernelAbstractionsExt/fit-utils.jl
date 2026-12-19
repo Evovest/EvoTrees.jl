@@ -271,7 +271,7 @@ end
 
 @inline check_monotone(::Type{EvoTrees.MLogLoss}, constraint, args...) = false
 @inline check_monotone(::Type{EvoTrees.MAE}, constraint, args...) = false
-@inline check_monotone(::Type{<:EvoTrees.Quantile}, constraint, args...) = false
+@inline check_monotone(::Type{<:EvoTrees.QuantileLoss}, constraint, args...) = false
 @inline function check_monotone(::Type{L}, constraint, g_l, h_l, g_r, h_r, w_l, w_r, lambda, L2, ε) where {L<:EvoTrees.Cred}
     constraint == 0 && return false
     d_l = max(w_l + lambda * w_l + L2, ε)

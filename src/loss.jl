@@ -1,25 +1,38 @@
 abstract type LossType end
 abstract type GradientRegression <: LossType end
 abstract type MLE2P <: LossType end # 2-parameters max-likelihood
-
-abstract type MSE <: GradientRegression end
-abstract type LambdaRank <: GradientRegression end
-abstract type XENDCG <: GradientRegression end
-abstract type Pearson <: GradientRegression end
-abstract type LogLoss <: GradientRegression end
-abstract type Poisson <: GradientRegression end
-abstract type Gamma <: GradientRegression end
-abstract type Tweedie <: GradientRegression end
-abstract type MLogLoss <: LossType end
-abstract type GaussianMLE <: MLE2P end
-abstract type LogisticMLE <: MLE2P end
-abstract type StudentMLE  <: MLE2P end 
-abstract type Quantile <: LossType end
-abstract type MultiQuantile <: Quantile end
-abstract type MAE <: LossType end
+abstract type QuantileLoss <: LossType end
 abstract type Cred <: LossType end
-abstract type CredVar <: Cred end
-abstract type CredStd <: Cred end
+
+# Each loss is a struct holding its own parameters, built from the learner by `build_loss`.
+# The gradient, the metric and the eval penalty dispatch on the instance; the tree code
+# dispatches on the loss type, which is what a saved model records. Parameters are Float32,
+# as the device kernels take the instance.
+struct MSE <: GradientRegression end
+struct LambdaRank <: GradientRegression end
+struct XENDCG <: GradientRegression end
+struct Pearson <: GradientRegression end
+struct LogLoss <: GradientRegression end
+struct Poisson <: GradientRegression end
+struct Gamma <: GradientRegression end
+struct Tweedie <: GradientRegression
+    rho::Float32
+end
+struct MLogLoss <: LossType end
+struct GaussianMLE <: MLE2P end
+struct LogisticMLE <: MLE2P end
+struct StudentMLE <: MLE2P
+    nu::Float32
+end
+struct Quantile <: QuantileLoss
+    alpha::Float32
+end
+struct MultiQuantile <: QuantileLoss
+    alphas::Vector{Float32}
+end
+struct MAE <: LossType end
+struct CredVar <: Cred end
+struct CredStd <: Cred end
 
 const _loss2type_dict = Dict(
     :mse => MSE,
@@ -41,6 +54,19 @@ const _loss2type_dict = Dict(
     :cred_std => CredStd
 )
 
+"""
+    build_loss(params)
+    build_loss(L, params)
+
+The loss instance for the learner `params`, holding the loss's own parameters read from it.
+"""
+build_loss(params) = build_loss(_loss2type_dict[params.loss], params)
+build_loss(::Type{Tweedie}, params) = Tweedie(params.rho)
+build_loss(::Type{StudentMLE}, params) = StudentMLE(params.nu)
+build_loss(::Type{Quantile}, params) = Quantile(params.alpha)
+build_loss(::Type{MultiQuantile}, params) = MultiQuantile(params.alphas)
+build_loss(::Type{L}, params) where {L<:LossType} = L()
+
 ################################################################################
 # Backend-agnostic scalar math.
 #
@@ -57,25 +83,25 @@ const _loss2type_dict = Dict(
 Base.@propagate_inbounds _target(y::AbstractVector, k, i) = y[i]
 Base.@propagate_inbounds _target(y::AbstractMatrix, k, i) = y[k, i]
 
-@inline gradreg_grad_hess(::Type{MSE}, pk, yk) = (2 * (pk - yk), 2 * one(pk))
+@inline gradreg_grad_hess(::MSE, pk, yk) = (2 * (pk - yk), 2 * one(pk))
 
-@inline function gradreg_grad_hess(::Type{LogLoss}, pk, yk)
+@inline function gradreg_grad_hess(::LogLoss, pk, yk)
     pred = sigmoid(pk)
     return (pred - yk, pred * (1 - pred))
 end
 
-@inline function gradreg_grad_hess(::Type{Poisson}, pk, yk)
+@inline function gradreg_grad_hess(::Poisson, pk, yk)
     pred = exp(pk)
     return (pred - yk, pred)
 end
 
-@inline function gradreg_grad_hess(::Type{Gamma}, pk, yk)
+@inline function gradreg_grad_hess(::Gamma, pk, yk)
     pred = exp(pk)
     return (2 * (1 - yk / pred), 2 * yk / pred)
 end
 
-@inline function gradreg_grad_hess(::Type{Tweedie}, pk, yk)
-    rho = oftype(pk, 1.5)
+@inline function gradreg_grad_hess(loss::Tweedie, pk, yk)
+    rho = oftype(pk, loss.rho)
     pred = exp(pk)
     return (
         2 * (pred^(2 - rho) - yk * pred^(1 - rho)),
@@ -222,14 +248,14 @@ _own_metric(::Type{GaussianMLE}) = gaussian_mle
 _own_metric(::Type{Pearson}) = pearson_mse
 _own_metric(::Type) = nothing
 
-# Eval penalty: `_dep_coef(L) * dcov2(_dep_transform(L, p), ctrl)`, see docs/src/dcov-design.md.
-_dep_transform(::Type{<:Union{MSE,Gamma,GaussianMLE,Pearson}}, p) = p
-_dep_transform(::Type{LogLoss}, p) = sigmoid(p)
-_dep_transform(::Type{Poisson}, p) = exp(p)
-_dep_transform(::Type{Tweedie}, p) = exp((2 - 1.5) * p)   # rho = 1.5, as in the loss and its metric
-_dep_coef(::Type{<:Union{MSE,Poisson,Gamma,Pearson}}) = 1.0
-_dep_coef(::Type{<:Union{LogLoss,GaussianMLE}}) = 0.5
-_dep_coef(::Type{Tweedie}) = 1 / (2 - 1.5)
+# Eval penalty: `_dep_coef(loss) * dcov2(_dep_transform(loss, p), ctrl)`, see docs/src/dcov-design.md.
+_dep_transform(::Union{MSE,Gamma,GaussianMLE,Pearson}, p) = p
+_dep_transform(::LogLoss, p) = sigmoid(p)
+_dep_transform(::Poisson, p) = exp(p)
+_dep_transform(loss::Tweedie, p) = exp((2 - loss.rho) * p)
+_dep_coef(::Union{MSE,Poisson,Gamma,Pearson}) = 1.0
+_dep_coef(::Union{LogLoss,GaussianMLE}) = 0.5
+_dep_coef(loss::Tweedie) = 1 / (2 - loss.rho)
 
 # LambdaRank, per Burges' "From RankNet to LambdaRank to LambdaMART". Pairs within a query
 # contribute a pairwise logistic cost weighted by the NDCG change a swap would cause. The
@@ -572,10 +598,11 @@ end
 function update_grads!(∇::Matrix{T}, p::Matrix{T}, y::AbstractVecOrMat, ::Type{L}, params::EvoTypes) where {T,L<:GradientRegression}
     K = size(p, 1)
     w_row = 2 * K + 1
+    loss = build_loss(L, params)
     @threads for i in axes(p, 2)
         @inbounds w = ∇[w_row, i]
         @inbounds for k in 1:K
-            g, h = gradreg_grad_hess(L, p[k, i], _target(y, k, i))
+            g, h = gradreg_grad_hess(loss, p[k, i], _target(y, k, i))
             ∇[k, i] = g * w
             ∇[K+k, i] = h * w
         end
@@ -617,10 +644,11 @@ end
 function update_grads!(∇::Matrix{T}, p::Matrix{T}, y::AbstractVecOrMat, ::Type{Quantile}, params::EvoTypes) where {T}
     K = size(p, 1)
     w_row = 2 * K + 1
+    alpha = build_loss(Quantile, params).alpha
     @threads for i in axes(p, 2)
         @inbounds w = ∇[w_row, i]
         @inbounds for k in 1:K
-            g, diff = quantile_grad_diff(p[k, i], _target(y, k, i), params.alpha)
+            g, diff = quantile_grad_diff(p[k, i], _target(y, k, i), alpha)
             ∇[k, i] = g * w
             ∇[K+k, i] = diff
         end
@@ -629,13 +657,14 @@ end
 
 # MultiQuantile
 function update_grads!(∇::Matrix{T}, p::Matrix{T}, y::Vector{T}, ::Type{MultiQuantile}, params::EvoTypes,) where {T}
-    K = length(params.alphas)
+    alphas = build_loss(MultiQuantile, params).alphas
+    K = length(alphas)
     w_idx = 2 * K + 1
     @threads for i in eachindex(y)
         yi = y[i]
         @inbounds wi = ∇[w_idx, i]
         @inbounds for k in 1:K
-            g, diff = quantile_grad_diff(p[k, i], yi, params.alphas[k])
+            g, diff = quantile_grad_diff(p[k, i], yi, alphas[k])
             ∇[k, i] = g * wi
             ∇[K + k, i] = diff
         end
@@ -663,7 +692,7 @@ end
 
 # Gaussian N(loc, scale²) — http://jrmeyer.github.io/machinelearning/2017/08/18/mle.html
 # `dscale` is d(exp)/d(scale_raw) = exp(scale_raw) = scale, so dscale/scale = 1.
-@inline function mle2p_grad_hess(::Type{GaussianMLE}, loc, scale_raw, y)
+@inline function mle2p_grad_hess(::GaussianMLE, loc, scale_raw, y)
     scale = exp(scale_raw)
     resid = loc - y
     g_loc = resid / scale^2
@@ -675,7 +704,7 @@ end
 
 # Logistic(loc, scale) — https://en.wikipedia.org/wiki/Logistic_distribution
 # `dscale` is d(exp)/d(scale_raw) = scale, so dscale/scale = 1.
-@inline function mle2p_grad_hess(::Type{LogisticMLE}, loc, scale_raw, y)
+@inline function mle2p_grad_hess(::LogisticMLE, loc, scale_raw, y)
     scale = exp(scale_raw)
     z = (y - loc) / scale
     th = tanh(z / 2)
@@ -689,7 +718,8 @@ end
 # StudentT(loc, scale, ν fixed) — https://en.wikipedia.org/wiki/Student%27s_t-distribution
 # Robust regression with the t likelihood and the ν = 4 default: Lange, Little & Taylor (1989),
 # JASA 84(408), 881-896. https://www.tandfonline.com/doi/abs/10.1080/01621459.1989.10478852
-@inline function mle2p_grad_hess(::Type{StudentMLE}, μ, ls, yt, ν)
+@inline function mle2p_grad_hess(loss::StudentMLE, μ, ls, yt)
+    ν = oftype(μ, loss.nu)
     inv = exp(-2 * ls)    
     d = μ - yt
     u = d^2 * inv              
@@ -702,18 +732,15 @@ end
     )
 end
 
-# Loss hyperparameters read from the learner, as a NamedTuple. None by default; StudentMLE has ν.
-# Single source for both the gradient arguments below and what is stored in the model's `info`.
+# Loss hyperparameters stored in the model's `info`, as set on the learner.
 @inline _loss_params(::Type{L}, params) where {L} = (;)
 @inline _loss_params(::Type{StudentMLE}, params) = (nu=params.nu,)
-
-# The same values in the gradient eltype T, splatted after `y` in the per-observation function.
-@inline _loss_args(::Type{L}, params, ::Type{T}) where {L,T} = map(T, values(_loss_params(L, params)))
+@inline _loss_params(::Type{Tweedie}, params) = (rho=params.rho,)
 
 function update_grads!(∇::Matrix{T}, p::Matrix{T}, y::AbstractVecOrMat, ::Type{L}, params::EvoTypes) where {T,L<:MLE2P}
     Y = size(p, 1) ÷ 2
     w_row = 4 * Y + 1
-    args = _loss_args(L, params, T)
+    loss = build_loss(L, params)
     @threads for i in axes(p, 2)
         @inbounds w = ∇[w_row, i]
         @inbounds for t in 1:Y
@@ -721,7 +748,7 @@ function update_grads!(∇::Matrix{T}, p::Matrix{T}, y::AbstractVecOrMat, ::Type
             hb = 2 * Y + 2 * (t - 1)
             loc = p[2t-1, i]
             scale_raw = p[2t, i]
-            g1, g2, h1, h2 = mle2p_grad_hess(L, loc, scale_raw, _target(y, t, i), args...)
+            g1, g2, h1, h2 = mle2p_grad_hess(loss, loc, scale_raw, _target(y, t, i))
             ∇[gb+1, i] = g1 * w
             ∇[gb+2, i] = g2 * w
             ∇[hb+1, i] = h1 * w
