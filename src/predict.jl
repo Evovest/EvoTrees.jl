@@ -288,10 +288,6 @@ function pred_leaf_cpu!(p::Matrix, n, ∑::AbstractVector{T}, ::Type{L}, params:
         p[k, n] = -params.eta / params.bagging_size * ∑[k] / max(ϵ, (∑[k+K] + params.lambda * ∑[end] + params.L2))
     end
 end
-function pred_scalar(∑::AbstractVector{T}, ::Type{L}, params::EvoTypes) where {L<:GradientRegression,T}
-    ϵ = eps(T)
-    return -params.eta / params.bagging_size * ∑[1] / max(ϵ, (∑[2] + params.lambda * ∑[3] + params.L2))
-end
 
 # Cred predictions
 function pred_leaf_cpu!(p::Matrix, n, ∑::AbstractVector{T}, ::Type{L}, params::EvoTypes) where {L<:Cred,T}
@@ -303,11 +299,6 @@ function pred_leaf_cpu!(p::Matrix, n, ∑::AbstractVector{T}, ::Type{L}, params:
         p[k, n] = params.eta / params.bagging_size * ∑[k] / denom
     end
     return nothing
-end
-function pred_scalar(∑::AbstractVector{T}, ::Type{L}, params::EvoTypes) where {L<:Cred,T}
-    ϵ = eps(T)
-    w = ∑[end]
-    return params.eta / params.bagging_size * ∑[1] / max(ϵ, w + params.lambda * w + params.L2)
 end
 
 # prediction in Leaf - MLE2P
@@ -321,10 +312,6 @@ function pred_leaf_cpu!(p::Matrix, n, ∑::AbstractVector{T}, ::Type{L}, params:
         p[2t-1, n] = -params.eta / params.bagging_size * ∑[gb+1] / max(ϵ, (∑[hb+1] + params.lambda * wsum + params.L2))
         p[2t, n] = -params.eta / params.bagging_size * ∑[gb+2] / max(ϵ, (∑[hb+2] + params.lambda * wsum + params.L2))
     end
-end
-function pred_scalar(∑::AbstractVector{T}, ::Type{L}, params::EvoTypes) where {L<:MLE2P,T}
-    ϵ = eps(T)
-    return -params.eta / params.bagging_size * ∑[1] / max(ϵ, (∑[3] + params.lambda * ∑[5] + params.L2))
 end
 
 # prediction in Leaf - MultiClassRegression
@@ -345,10 +332,6 @@ function pred_leaf_cpu!(p::Matrix, n, ∑::AbstractVector{T}, ::Type{L}, params:
     @inbounds for k in 1:K
         p[k, n] = params.eta / params.bagging_size * ∑[k] / denom
     end
-end
-function pred_scalar(∑::AbstractVector{T}, ::Type{L}, params::EvoTypes) where {L<:MAE,T}
-    ϵ = eps(T)
-    return params.eta / params.bagging_size * ∑[1] / max(ϵ, (∑[3] + params.lambda * ∑[3] + params.L2))
 end
 
 # Self-contained weighted quantile: fast-paths uniform weights to O(n) Statistics.quantile,

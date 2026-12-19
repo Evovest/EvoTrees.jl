@@ -245,41 +245,15 @@ Writes into `nodes_sum[:, node]` for each node in `active_nodes`.
 end
 
 """
-    check_monotone(L, constraint, g_l, h_l, g_r, h_r, w_l, w_r, lambda, L2, ε) -> Bool
+    check_monotone(L, constraint, args...) -> Bool
 
-Return `true` if the split violates `constraint` and should be skipped.
-Always `false` when `constraint == 0`, and for losses that do not support
-monotone constraints.
+Return `true` if the split violates `constraint` and should be skipped, by
+`EvoTrees.monotone_ok`. Always `false` for `MLogLoss`, which takes no constraints,
+and for quantile losses, whose leaf is not a function of the node sums.
 """
-@inline function check_monotone(::Type{L}, constraint, g_l, h_l, g_r, h_r, w_l, w_r, lambda, L2, ε) where {L<:EvoTrees.GradientRegression}
-    constraint == 0 && return false
-    d_l = max(h_l + lambda * w_l + L2, ε)
-    d_r = max(h_r + lambda * w_r + L2, ε)
-    pred_l = -g_l / d_l
-    pred_r = -g_r / d_r
-    return (constraint == -1 && pred_l <= pred_r) || (constraint == 1 && pred_l >= pred_r)
-end
-
-@inline function check_monotone(::Type{L}, constraint, g_l, h_l, g_r, h_r, w_l, w_r, lambda, L2, ε) where {L<:EvoTrees.MLE2P}
-    constraint == 0 && return false
-    d_l = max(h_l + lambda * w_l + L2, ε)
-    d_r = max(h_r + lambda * w_r + L2, ε)
-    pred_l = -g_l / d_l
-    pred_r = -g_r / d_r
-    return (constraint == -1 && pred_l <= pred_r) || (constraint == 1 && pred_l >= pred_r)
-end
-
+@inline check_monotone(::Type{L}, constraint, args...) where {L} = !EvoTrees.monotone_ok(L, constraint, args...)
 @inline check_monotone(::Type{EvoTrees.MLogLoss}, constraint, args...) = false
-@inline check_monotone(::Type{EvoTrees.MAE}, constraint, args...) = false
 @inline check_monotone(::Type{<:EvoTrees.QuantileLoss}, constraint, args...) = false
-@inline function check_monotone(::Type{L}, constraint, g_l, h_l, g_r, h_r, w_l, w_r, lambda, L2, ε) where {L<:EvoTrees.Cred}
-    constraint == 0 && return false
-    d_l = max(w_l + lambda * w_l + L2, ε)
-    d_r = max(w_r + lambda * w_r + L2, ε)
-    pred_l = g_l / d_l
-    pred_r = g_r / d_r
-    return (constraint == -1 && pred_l <= pred_r) || (constraint == 1 && pred_l >= pred_r)
-end
 
 """
     _eval_split_bin(L, h∇, nodes_sum, node, f, b, ...) -> (gain, acc1, acc2, accw)
@@ -319,14 +293,9 @@ Base.@propagate_inbounds function _eval_split_bin(
         )
         w_l, w_r = accw, w_p - accw
         (w_l <= min_weight || w_r <= min_weight) && return (T(-Inf), acc1, acc2, accw)
-        check_monotone(
-            L, constraint,
-            acc1, acc2,
-            nodes_sum[1, node] - acc1, nodes_sum[2, node] - acc2,
-            w_l, w_r, lambda, L2, ε,
-        ) && return (T(-Inf), acc1, acc2, accw)
         ∑ = (nodes_sum[1, node], nodes_sum[2, node], nodes_sum[3, node])
         ∑L = (acc1, acc2, accw)
+        check_monotone(L, constraint, ∑, ∑L, w_l, w_r, lambda, L2, ε) && return (T(-Inf), acc1, acc2, accw)
         gain = EvoTrees.split_gain(L, ∑, ∑L, w_l, w_r, lambda, L2, ε) - gain_p
         return (gain, acc1, acc2, accw)
     else
@@ -335,11 +304,7 @@ Base.@propagate_inbounds function _eval_split_bin(
         w_r = w_p - w_l
         (w_l <= min_weight || w_r <= min_weight) && return (T(-Inf), acc1, acc2, accw)
         check_monotone(
-            L, constraint,
-            sums_temp[1, temp_idx], sums_temp[K+1, temp_idx],
-            nodes_sum[1, node] - sums_temp[1, temp_idx],
-            nodes_sum[K+1, node] - sums_temp[K+1, temp_idx],
-            w_l, w_r, lambda, L2, ε,
+            L, constraint, nodes_sum, node, sums_temp, temp_idx, K, w_l, w_r, lambda, L2, ε,
         ) && return (T(-Inf), acc1, acc2, accw)
         gain = EvoTrees.split_gain(
             L, nodes_sum, node, sums_temp, temp_idx, K, w_l, w_r, lambda, L2, ε,

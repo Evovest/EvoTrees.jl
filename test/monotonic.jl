@@ -1,3 +1,76 @@
+@testset "Monotone split check per loss and target" begin
+    # Fits single split trees and checks the order of each split's two leaves along feature 1.
+    rng = Xoshiro(1)
+    nobs = 2_000
+    x = rand(rng, nobs, 2)
+    x[:, 1] .*= 2.5
+    y = sin.(x[:, 1]) .+ 0.5 .* x[:, 2] .+ 0.2 .* randn(rng, nobs)
+    ypos = exp.(y)
+    y01 = (y .- minimum(y)) ./ (maximum(y) - minimum(y))
+    # two targets moving in opposite directions along feature 1, and two that both rise
+    Yopp = hcat(y, -y)
+    Yup = hcat(y, y .+ x[:, 1])
+    Yup01 = hcat(y01, (y01 .+ x[:, 1] ./ 2.5) ./ 2)
+
+    # feature 1 swept over its range, for 20 values of feature 2
+    ng = 50
+    xs = repeat(x[1:20, :], inner=(ng, 1))
+    xs[:, 1] .= repeat(range(0, 2.5, length=ng), 20)
+    max_drop(p, cols) = maximum(p[i, c] - p[i+1, c] for c in cols for r in 0:19 for i in r*ng .+ (1:ng-1))
+
+    cases = [
+        ("1 target", EvoTreeRegressor, :mse, y, 1:1),
+        ("1 target", EvoTreeRegressor, :logloss, y01, 1:1),
+        ("1 target", EvoTreeRegressor, :poisson, ypos, 1:1),
+        ("1 target", EvoTreeRegressor, :gamma, ypos, 1:1),
+        ("1 target", EvoTreeRegressor, :tweedie, ypos, 1:1),
+        ("1 target", EvoTreeRegressor, :mae, y, 1:1),
+        ("1 target", EvoTreeRegressor, :cred_var, y, 1:1),
+        ("1 target", EvoTreeRegressor, :cred_std, y, 1:1),
+        ("1 target", EvoTreeMLE, :gaussian_mle, y, 1:1),
+        ("1 target", EvoTreeMLE, :logistic_mle, y, 1:1),
+        ("2 opposite targets", EvoTreeRegressor, :mse, Yopp, 1:2),
+        ("2 opposite targets", EvoTreeRegressor, :mae, Yopp, 1:2),
+        ("2 opposite targets", EvoTreeRegressor, :cred_var, Yopp, 1:2),
+        ("2 opposite targets", EvoTreeMLE, :gaussian_mle, Yopp, [1, 3]),
+        ("2 rising targets", EvoTreeRegressor, :mse, Yup, 1:2),
+        ("2 rising targets", EvoTreeRegressor, :logloss, Yup01, 1:2),
+        ("2 rising targets", EvoTreeMLE, :gaussian_mle, Yup, [1, 3]),
+    ]
+    @testset "$loss $label $tree_type constraint $cons" for (label, M, loss, yt, cols) in cases, tree_type in (:binary, :oblivious), cons in (1, -1)
+        config = M(; loss, nrounds=20, eta=0.3, max_depth=1, nbins=32, tree_type, monotone_constraints=Dict(1 => cons))
+        m = fit(config; x_train=x, y_train=yt, verbosity=0)
+        @test max_drop(cons .* m(xs), cols) <= 0
+    end
+end
+
+@testset "monotone_ok orders leaves as pred_leaf_cpu! does" begin
+    # unequal hessians and weights, so a check reading the wrong slot gets the order wrong
+    rng = Xoshiro(2)
+    config = EvoTreeRegressor(; eta=1.0, lambda=0.5, L2=0.3)
+    λ, L2, ϵ = config.lambda, config.L2, eps()
+    for (L, K) in ((EvoTrees.MSE, 1), (EvoTrees.MSE, 2), (EvoTrees.MAE, 2), (EvoTrees.CredVar, 2), (EvoTrees.GaussianMLE, 2), (EvoTrees.GaussianMLE, 4))
+        rows = L <: EvoTrees.MLE2P ? (1:2:K) : (1:K)
+        p = zeros(K, 2)
+        bad = 0
+        for _ in 1:200
+            # quarters keep ∑ - ∑L equal to ∑R exactly
+            ∑L = [rand(rng, -8:8, K) ./ 4; rand(rng, 1:8, K) ./ 4; rand(rng, 1:8) / 2]
+            ∑R = [rand(rng, -8:8, K) ./ 4; rand(rng, 1:8, K) ./ 4; rand(rng, 1:8) / 2]
+            ∑ = ∑L .+ ∑R
+            EvoTrees.pred_leaf_cpu!(p, 1, ∑L, L, config)
+            EvoTrees.pred_leaf_cpu!(p, 2, ∑R, L, config)
+            w_l, w_r = ∑L[end], ∑[end] - ∑L[end]
+            for c in (1, -1)
+                expected = all(c .* p[rows, 1] .< c .* p[rows, 2])
+                bad += EvoTrees.monotone_ok(L, c, ∑, ∑L, w_l, w_r, λ, L2, ϵ) != expected
+                bad += EvoTrees.monotone_ok(L, c, reshape(∑, :, 1), 1, reshape(∑L, :, 1), 1, K, w_l, w_r, λ, L2, ϵ) != expected
+            end
+        end
+        @test bad == 0
+    end
+end
+
 @testset "Monotonic Constraints" begin
 
     using Statistics

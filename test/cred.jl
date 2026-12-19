@@ -2,7 +2,7 @@ using Test
 using Statistics
 using Random
 using EvoTrees
-using EvoTrees: fit, predict, CredStd, CredVar, node_gain, split_gain, pred_scalar
+using EvoTrees: fit, predict, CredStd, CredVar, node_gain, split_gain, _leaf_value
 
 @testset "Credibility losses (:cred_std, :cred_var)" begin
 
@@ -31,7 +31,7 @@ using EvoTrees: fit, predict, CredStd, CredVar, node_gain, split_gain, pred_scal
 
             c0 = EvoTreeRegressor(; loss, nrounds=10, eta=0.1, lambda=0.0, L2=1.0, max_depth=3, seed=1)
             c1 = EvoTreeRegressor(; loss, nrounds=10, eta=0.1, lambda=2.0, L2=1.0, max_depth=3, seed=1)
-            @test abs(pred_scalar(∑, L, c1)) < abs(pred_scalar(∑, L, c0))
+            @test abs(_leaf_value(L, ∑..., c1.lambda, c1.L2, eps())) < abs(_leaf_value(L, ∑..., c0.lambda, c0.L2, eps()))
 
             m0 = fit(c0; x_train=x, y_train=y, verbosity=0)
             m1 = fit(c1; x_train=x, y_train=y, verbosity=0)
