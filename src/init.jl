@@ -431,6 +431,17 @@ function build_ctrls(dtrain, ctrl_name, nobs::Int, ctrl_weights)
     return Controls(cols, build_ctrl_weights(ctrl_weights, length(cols)), labels)
 end
 
+function build_monotone_constraints(params::EvoTypes, nfeats::Int)
+    monotone_constraints = zeros(Int32, nfeats)
+    hasproperty(params, :monotone_constraints) || return monotone_constraints
+    for (k, v) in params.monotone_constraints
+        1 <= k <= nfeats || error("`monotone_constraints` has feature index $k, but the data has $nfeats features.")
+        v in (-1, 0, 1) || error("`monotone_constraints` values must be -1, 0 or 1, got $v for feature $k.")
+        monotone_constraints[k] = v
+    end
+    return monotone_constraints
+end
+
 function init_core(params::EvoTypes, ::Type{CPU}, data, feature_names, y_train, w, offset, group=nothing, ctrl=nothing)
 
     # binarize data into quantiles
@@ -468,11 +479,7 @@ function init_core(params::EvoTypes, ::Type{CPU}, data, feature_names, y_train, 
     right = zeros(UInt32, nobs)
     js = zeros(UInt32, ceil(Int, params.colsample * nfeats))
 
-    # assign monotone contraints in constraints vector
-    monotone_constraints = zeros(Int32, nfeats)
-    hasproperty(params, :monotone_constraints) && for (k, v) in params.monotone_constraints
-        monotone_constraints[k] = v
-    end
+    monotone_constraints = build_monotone_constraints(params, nfeats)
 
     # model info
     info = Dict(
