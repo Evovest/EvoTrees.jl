@@ -134,6 +134,33 @@ end
     @test mse_gain_pct < -0.75
 end
 
+@testset "Logloss offsets rounded to Float32 endpoints" begin
+    x = collect(1.0:128.0)
+    y = Float64.(x .> 64)
+    offset = fill(0.5, length(x))
+    offset[1] = 1e-50
+    offset[2] = 0.25
+    offset[end] = 1 - 1e-10
+    data = (; x, y, offset)
+    params = EvoTreeRegressor(loss=:logloss, metric=:logloss, nrounds=5, early_stopping_rounds=2)
+    x_matrix = reshape(x, :, 1)
+    _, cache = EvoTrees.init(params, x_matrix, y; offset_train=offset)
+    @test cache.pred[1, 1] == -15f0
+    @test cache.pred[1, end] == 15f0
+    @test cache.pred[1, 2] ≈ logit(0.25f0)
+
+    for model in (
+        fit(params; x_train=x_matrix, y_train=y, offset_train=offset,
+            x_eval=x_matrix, y_eval=y, offset_eval=offset, verbosity=0),
+        fit(params, data; target_name=:y, offset_name=:offset, deval=data, verbosity=0),
+    )
+        logger = model.info[:logger]
+        @test all(isfinite, logger[:metrics])
+        @test logger[:best_iter] > 0
+        @test length(model.trees) == params.nrounds
+    end
+end
+
 @testset "EvoTreeRegressor - Gamma" begin
     params1 = EvoTreeRegressor(
         loss=:gamma,

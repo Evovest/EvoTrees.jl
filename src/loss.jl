@@ -765,6 +765,10 @@ end
     @fastmath log(x / (1 - x))
 end
 
+# A probability can round to 0 or 1 in Float32. Use the same bounds as
+# predict! before the first tree, including the round-zero evaluation.
+@inline offset_logit(x::T) where {T<:AbstractFloat} = clamp(logit(x), T(-15), T(15))
+
 function sigmoid(x::AbstractArray{T}) where {T<:AbstractFloat}
     return sigmoid.(x)
 end
