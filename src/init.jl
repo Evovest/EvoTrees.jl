@@ -90,7 +90,7 @@ function _init_target(::Type{L}, y_train, w, params, offset, ::Type{T}) where {L
             y = T.(y_train)
             μ = T[logit(mean(view(y, k, :))) for k in 1:K]
         end
-        !isnothing(offset) && (offset .= logit.(offset))
+        !isnothing(offset) && (offset .= offset_logit.(offset))
     elseif L in [Poisson, Gamma, Tweedie]
         @assert eltype(y_train) <: Real
         if L == Gamma

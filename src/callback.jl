@@ -107,7 +107,7 @@ function CallBack(
 
     offset = !isnothing(offset_name) ? T.(Tables.getcolumn(deval, _offset_name)) : nothing
     if !isnothing(offset)
-        L == LogLoss && (offset .= logit.(offset))
+        L == LogLoss && (offset .= offset_logit.(offset))
         L in [Poisson, Gamma, Tweedie] && (offset .= log.(offset))
         L == MLogLoss && (offset .= log.(offset))
         L <: MLE2P && unconstrain_mle_scale!(offset)
@@ -164,7 +164,7 @@ function CallBack(
 
     offset = !isnothing(offset_eval) ? T.(offset_eval) : nothing
     if !isnothing(offset)
-        L == LogLoss && (offset .= logit.(offset))
+        L == LogLoss && (offset .= offset_logit.(offset))
         L in [Poisson, Gamma, Tweedie] && (offset .= log.(offset))
         L == MLogLoss && (offset .= log.(offset))
         L <: MLE2P && unconstrain_mle_scale!(offset)
