@@ -65,7 +65,7 @@ derivative. The penalty term per control, in the units of the loss's own metric,
 | `:logloss`      | `λ / 2 * dcov2(sigmoid(p), c)`                        | yes                     |
 | `:poisson`      | `λ dcov2(exp(p), c)`                                  | yes                     |
 | `:gamma`        | `λ dcov2(p, c)`                                       | at a calibrated fit     |
-| `:tweedie`      | `λ / (2 - ρ) * dcov2(exp((2 - ρ) p), c)`, `ρ = 1.5`   | at a calibrated fit     |
+| `:tweedie`      | `λ / (2 - ρ) * dcov2(exp((2 - ρ) p), c)`, `ρ = rho`   | at a calibrated fit     |
 | `:gaussian_mle` | `λ / 2 * mean(σ^-2) * dcov2(μ, c)`                    | at a constant scale `σ` |
 | `:pearson`      | `λ dcov2(p, c)`, within groups only                   | on the groups it scores |
 
