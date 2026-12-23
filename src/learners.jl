@@ -625,6 +625,10 @@ function check_args(model::EvoTypes)
     check_parameter(Float64, model.colsample, eps(Float64), one(Float64), :colsample)
     check_parameter(Float64, model.eta, zero(Float64), typemax(Float64), :eta)
     hasproperty(model, :alpha) && check_parameter(Float64, model.alpha, zero(Float64), one(Float64), :alpha)
+    if hasproperty(model, :rho)
+        1 < model.rho < 2 ||
+            error("Invalid value for parameter `rho`: $(model.rho). `rho` must be strictly between 1 and 2.")
+    end
     if hasproperty(model, :loss) && model.loss == :multiquantile
         hasproperty(model, :alphas) || error("Missing parameter `alphas` for loss :multiquantile.")
         check_alphas(model.alphas)
