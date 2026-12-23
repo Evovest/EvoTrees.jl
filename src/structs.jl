@@ -121,7 +121,7 @@ end
 An `EvoTree` holds the structure of a fitted gradient-boosted tree.
 
 # Fields
-- `bias::Vector{Float32}`: intercept in unconstrained (link) space, length `K`.
+- `bias::Vector{Float32}`: intercept in unconstrained (link) space (and normalized target space when `scale_target=true`), length `K`.
 - `trees::Vector{Tree{L,K}}`: boosting trees only. Empty when `nrounds = 0`.
 - `info::Dict`
 

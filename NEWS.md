@@ -1,5 +1,49 @@
 # NEWS
 
+## v0.20.2
+
+Saved v0.20.0 / v0.20.1 models remain compatible: the `EvoTree` struct layout is unchanged.
+
+### Internal target scaling (`scale_target`)
+- Added `scale_target::Bool = true` on `EvoTreeRegressor`, `EvoTreeMLE`, and `EvoTreeGaussian` (CPU and GPU, single- and multi-target), normalizing targets internally during training so hyperparameters (`L2`, `lambda`, `gamma`, `ctrl_lambda`) behave consistently regardless of target scale:
+  - Weighted mean 0 / std 1 for `:mse`, `:mae`, `:quantile`, `:multiquantile`, `:cred_std`, `:cred_var`, `:gaussian_mle`, and `:logistic_mle`.
+  - Median and MAD-based scale for `:student_mle` to preserve outlier and heavy-tail robustness.
+  - Zero-shift multiplicative scaling by weighted mean for `:gamma` and `:tweedie`.
+  - Unchanged (no-op) for `:logloss`, `:mlogloss`, `:poisson`, `:lambdarank`, `:xendcg`, and `:pearson`.
+- Predictions, evaluation metrics, `ctrl_lambda` evaluation penalties, `shap` attributions, and `treeplot` leaf labels are automatically unscaled back to original target units (including offset models).
+- **Behavioral note:** when `scale_target = true`, `m.bias` and `m.trees[i].pred` are stored in normalized link space, and previously tuned `gamma`, `ctrl_lambda`, or `MLE2P` / `tweedie` `L2` and `lambda` values on non-unit-scale targets will yield different fits. Set `scale_target = false` to restore unscaled training.
+
+### Tweedie power parameter `rho`
+- Added `rho` (default `1.5`, strictly in `(1, 2)`) to `EvoTreeRegressor` for `:tweedie` training, evaluation, and decorrelation penalty. The fitted value is persisted in `m.info[:rho]`.
+
+### Multi-output SHAP
+- `EvoTrees.shap(m, data)` now supports models with `K > 1` outputs (`EvoTreeClassifier`, `EvoTreeGaussian`, `EvoTreeMLE`, multi-target models, and `:multiquantile`), returning an array of size `[nobs, features, K]`.
+
+### Credibility & Quantile losses
+- Stabilized `:cred_std` and `:cred_var` split gains via parent-variance shrinkage for small leaves and zero-variance ties, applied `lambda` consistently in credibility gains and leaves, and changed their default `metric` to `:mse`.
+- `:quantile` and `:multiquantile` now use exact weighted quantiles for both bias initialization and leaf values, and reject unsupported `monotone_constraints` (as well as multi-target `:multiquantile`).
+
+### Other fixes
+- Computed the `:gini` metric in closed form.
+- Validated `monotone_constraints` feature indices and constraint values (`-1`, `0`, `1`) at initialization.
+- Clamped `:logloss` offsets before round 0 to match prediction bounds and prevent `Inf` / `NaN` on Float32 boundary probabilities.
+
+## v0.20.1
+
+### Student-t MLE loss (`:student_mle`)
+- Added `loss = :student_mle` and `nu` (default `4.0`, `nu > 0`) on `EvoTreeMLE` for robust heavy-tailed probabilistic regression (including $\nu \le 2$), using Fisher information Hessians and median/MAD initialization on CPU and GPU.
+
+### Performance & memory
+- `predict` now bins and scores blocks of rows at a time (`PREDICT_BLOCK_ROWS`), avoiding materializing a full binned matrix for large inputs.
+- Threaded `predict!` row loops only above `PREDICT_THREAD_MIN` rows, speeding up small-batch inference.
+- Allocated per-node split `gains` buffers only when `tree_type = :oblivious`.
+
+### Fixes
+- Made `:gini` independent of the order of tied predictions.
+- Redrew empty grouped row subsamples instead of aborting the fit.
+- Averaged `:pearson_mse` across target columns for multi-target models.
+- Passed evaluation metric parameters directly from the learner instead of callback overrides.
+
 ## v0.20.0
 
 ### Decorrelation penalty

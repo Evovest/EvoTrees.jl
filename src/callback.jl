@@ -34,16 +34,19 @@ function check_eval_data(y, w, nobs)
     return nothing
 end
 
-struct CallBack{B,P,Y,C,D,K,R}
+struct CallBack{B,P,Y,C,D,K,R,S}
     feval::Function
     x_bin::B
     p::P
+    p_eval::P
     y::Y
     w::C
     eval::C
     feattypes::D
     metric_kwargs::K
     ctrl::R
+    link_shift::S
+    link_scale::S
 end
 
 function CallBack(
@@ -92,6 +95,7 @@ function CallBack(
         metric_kwargs = merge(metric_kwargs, (group=group_eval,))
     end
 
+    link_shift_host, link_scale_host = _link_unscale_params(m)
     ctrl = nothing
     if !isnothing(ctrl_name)
         names = ctrl_name isa AbstractVector ? Symbol.(ctrl_name) : [Symbol(ctrl_name)]
@@ -101,21 +105,22 @@ function CallBack(
                 "training set, for the eval metric to include the penalty.")
         end
         cols = [build_ctrl(Tables.getcolumn(deval, nm), nobs, "deval"; col="`$nm`", eval=true) for nm in names]
-        ctrl = eval_ctrl(params, L, K, Controls(cols, ctrl_weights, ["column `$nm` of `deval`" for nm in names]),
-            group_eval, feval, w)
+        row_scales = isnothing(link_scale_host) ? nothing : link_scale_host[ctrl_rows(L, Int(K))]
+        ctrl = eval_ctrl(params, L, Int(K), Controls(cols, ctrl_weights, ["column `$nm` of `deval`" for nm in names]),
+            group_eval, feval, w; row_scales)
     end
 
     offset = !isnothing(offset_name) ? T.(Tables.getcolumn(deval, _offset_name)) : nothing
     if !isnothing(offset)
-        L == LogLoss && (offset .= offset_logit.(offset))
-        L in [Poisson, Gamma, Tweedie] && (offset .= log.(offset))
-        L == MLogLoss && (offset .= log.(offset))
-        L <: MLE2P && unconstrain_mle_scale!(offset)
-        offset = T.(offset)
+        _transform_offset!(offset, L, _model_scaler(m))
         p .+= offset'
     end
 
-    return CallBack(feval, convert(V, x_bin), convert(V, p), convert(V, y), w, similar(w), convert(V, m.info[:feattypes]), metric_kwargs, ctrl)
+    p_dev = convert(V, p)
+    link_shift = isnothing(link_shift_host) ? nothing : convert(V, link_shift_host)
+    link_scale = isnothing(link_scale_host) ? nothing : convert(V, link_scale_host)
+    p_eval = isnothing(link_shift) ? p_dev : similar(p_dev)
+    return CallBack(feval, convert(V, x_bin), p_dev, p_eval, convert(V, y), w, similar(w), convert(V, m.info[:feattypes]), metric_kwargs, ctrl, link_shift, link_scale)
 end
 
 function CallBack(
@@ -153,34 +158,42 @@ function CallBack(
     gi = isnothing(group_eval) ? nothing : build_group_index(group_eval, nobs, "group_eval")
     isnothing(gi) || (metric_kwargs = merge(metric_kwargs, (group=gi,)))
 
+    link_shift_host, link_scale_host = _link_unscale_params(m)
     ctrl = nothing
     if !isnothing(ctrl_eval)
         ce = build_ctrls(ctrl_eval, nobs, nothing; argname="ctrl_eval", eval=true)
         length(ce.cols) == length(ctrl_weights) || error(
             "`ctrl_eval` has $(length(ce.cols)) controls but `ctrl_train` has $(length(ctrl_weights)). " *
             "Pass the same controls for both sets, in the same order.")
-        ctrl = eval_ctrl(params, L, K, Controls(ce.cols, ctrl_weights, ce.labels), gi, feval, w)
+        row_scales = isnothing(link_scale_host) ? nothing : link_scale_host[ctrl_rows(L, Int(K))]
+        ctrl = eval_ctrl(params, L, Int(K), Controls(ce.cols, ctrl_weights, ce.labels), gi, feval, w; row_scales)
     end
 
     offset = !isnothing(offset_eval) ? T.(offset_eval) : nothing
     if !isnothing(offset)
-        L == LogLoss && (offset .= offset_logit.(offset))
-        L in [Poisson, Gamma, Tweedie] && (offset .= log.(offset))
-        L == MLogLoss && (offset .= log.(offset))
-        L <: MLE2P && unconstrain_mle_scale!(offset)
-        offset = T.(offset)
+        _transform_offset!(offset, L, _model_scaler(m))
         p .+= offset'
     end
 
-    return CallBack(feval, convert(V, x_bin), convert(V, p), convert(V, y), w, similar(w), convert(V, m.info[:feattypes]), metric_kwargs, ctrl)
+    p_dev = convert(V, p)
+    link_shift = isnothing(link_shift_host) ? nothing : convert(V, link_shift_host)
+    link_scale = isnothing(link_scale_host) ? nothing : convert(V, link_scale_host)
+    p_eval = isnothing(link_shift) ? p_dev : similar(p_dev)
+    return CallBack(feval, convert(V, x_bin), p_dev, p_eval, convert(V, y), w, similar(w), convert(V, m.info[:feattypes]), metric_kwargs, ctrl, link_shift, link_scale)
 end
 
 function (cb::CallBack)(logger, iter)
-    metric = cb.feval(cb.p, cb.y, cb.w, cb.eval; cb.metric_kwargs...)
+    if isnothing(cb.link_shift)
+        p_score = cb.p
+    else
+        p_score = cb.p_eval
+        _unscale_link!(p_score, cb.p, cb.link_shift, cb.link_scale)
+    end
+    metric = cb.feval(p_score, cb.y, cb.w, cb.eval; cb.metric_kwargs...)
     if isnothing(cb.ctrl)
         update_logger!(logger, iter, metric)
     else
-        dep, term = eval_penalty!(cb.ctrl, cb.p)
+        dep, term = eval_penalty!(cb.ctrl, p_score)
         value = cb.ctrl.penalized ? metric + term : metric
         update_logger!(logger, iter, value; base=metric, dep=copy(dep))
     end

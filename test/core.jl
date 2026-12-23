@@ -353,10 +353,13 @@ end
     w_skew = Float32[1, 1, 1, 1, 1, 1, 1, 1, 1, 20]
 
     m_q = fit(EvoTreeRegressor(loss=:quantile, alpha=0.5, nrounds=0); x_train=x_skew, y_train=y_skew, verbosity=0)
-    @test m_q.bias[1] ≈ 0.0f0
+    @test predict(m_q, x_skew)[1] ≈ 0.0f0 atol = 1e-5
 
     m_qw = fit(EvoTreeRegressor(loss=:quantile, alpha=0.5, nrounds=0); x_train=x_skew, y_train=y_skew, w_train=w_skew, verbosity=0)
-    @test m_qw.bias[1] ≈ 100.0f0
+    @test predict(m_qw, x_skew)[1] ≈ 100.0f0 atol = 1e-4
+
+    m_qw_raw = fit(EvoTreeRegressor(loss=:quantile, alpha=0.5, nrounds=0, scale_target=false); x_train=x_skew, y_train=y_skew, w_train=w_skew, verbosity=0)
+    @test m_qw_raw.bias[1] ≈ 100.0f0
 
     # 2. Leaf predictions respect observation weights
     x_leaf = reshape(Float32[fill(0.0, 20); fill(1.0, 20)], :, 1)
@@ -802,11 +805,14 @@ end
     m0 = fit(EvoTreeRegressor(nrounds=0); x_train=x, y_train=y, verbosity=0)
     @test isempty(m0.trees)
     @test length(m0.bias) == 1
-    @test predict(m0, x) ≈ fill(m0.bias[1], size(x, 1))
+    @test predict(m0, x) ≈ fill(Float32(mean(y)), size(x, 1))
     @test predict(m0, x; ntree_limit=0) == predict(m0, x)
     # Matrix-API eval callback starts from bias, matching the table constructor.
     cb0 = EvoTrees.CallBack(EvoTreeRegressor(nrounds=0), m0, x, y, EvoTrees.CPU)
     @test cb0.p[1, :] ≈ fill(m0.bias[1], size(x, 1))
+
+    m0_raw = fit(EvoTreeRegressor(nrounds=0, scale_target=false); x_train=x, y_train=y, verbosity=0)
+    @test predict(m0_raw, x) ≈ fill(m0_raw.bias[1], size(x, 1))
 
     m = fit(EvoTreeRegressor(nrounds=5, max_depth=3); x_train=x, y_train=y, verbosity=0)
     @test length(m.trees) == 5

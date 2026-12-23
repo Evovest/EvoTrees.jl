@@ -6,8 +6,7 @@ function MMI.fit(model::EvoTypes, verbosity::Int, A, y, w=nothing)
 
   T = Float32
   device = device_type(model.device)
-  V = device_array_type(device)
-  w = isnothing(w) ? device_ones(device, T, nobs) : V{T}(w)
+  w = isnothing(w) ? ones(T, nobs) : Vector{T}(w)
   fitresult, core = init_core(model, device, A, feature_names, y, w, nothing)
 
   while fitresult.info[:nrounds] < model.nrounds
@@ -218,6 +217,7 @@ A model type for constructing a EvoTreeRegressor, based on [EvoTrees.jl](https:/
 - `rho=1.5`:              Power of the Tweedie variance for `loss = :tweedie` and `metric = :tweedie`. Must be strictly between 1 and 2.
 - `ctrl_lambda=0.0`:      Weight of the penalty on the distance covariance between the predictions and the control variables. Must be >= 0. Supported for `:mse`, `:logloss`, `:poisson`, `:gamma`, `:tweedie` and `:pearson`. Controls are passed to `EvoTrees.fit` (`ctrl_name` or `ctrl_train`), not through MLJ.
 - `ctrl_within_group=false`: Whether to compute the penalty within each group (`group_name` or `group_train`) rather than over all observations. Must be `true` to penalise `:pearson`.
+- `scale_target=true`:    Whether to internally normalize the target during training (mean 0, std 1 for `:mse`, `:mae`, `:quantile`, `:multiquantile`, `:cred_std`, `:cred_var`; divide by mean with 0 shift for `:gamma`, `:tweedie`) and unscale predictions automatically, so hyperparameters like `L2`, `lambda`, `gamma`, and `ctrl_lambda` behave consistently regardless of target scale. Ignored for `:logloss`, `:poisson`, `:lambdarank`, `:xendcg`, and `:pearson`.
 - `max_depth=6`:          Maximum number of splits on a leaf path. Must be >= 1. Depth 1 is a split with 2 leaves.
   A complete tree of depth N contains `2^N` terminal leaves and `2^N - 1` split nodes.
   Compute cost is proportional to `2^max_depth`. Typical optimal values are in the 3 to 9 range.
@@ -608,6 +608,7 @@ EvoTreeGaussian is used to perform Gaussian probabilistic regression, fitting μ
 - `nbins=64`:             Number of bins into which each feature is quantized. Buckets are defined based on quantiles, hence resulting in equal weight bins. Should be between 2 and 255.
 - `monotone_constraints=Dict{Int, Int}()`: Specify monotonic constraints using a dict where the key is the feature index and the value the applicable constraint (-1=decreasing, 0=none, 1=increasing). 
   !Experimental feature: note that for Gaussian regression, constraints may not be enforce systematically.
+- `scale_target=true`:    Whether to internally normalize the target to mean 0, std 1 during training and unscale predicted `μ` and `σ` automatically, so hyperparameters like `L2`, `lambda`, and `gamma` behave consistently regardless of target scale.
 - `tree_type=:binary`     Tree structure to be used. One of:
   - `:binary`:       Each node of a tree is grown independently. Tree are built depthwise until max depth is reach or if min weight or gain (see `gamma`) stops further node splits.  
   - `:oblivious`:    A common splitting condition is imposed to all nodes of a given depth. 
@@ -750,6 +751,7 @@ EvoTreeMLE performs maximum likelihood estimation. Assumed distribution is speci
 - `nbins=64`:             Number of bins into which each feature is quantized. Buckets are defined based on quantiles, hence resulting in equal weight bins. Should be between 2 and 255.
 - `ctrl_lambda=0.0`:      Weight of the penalty on the distance covariance between the predicted location and the control variables. Must be >= 0. Supported for `:gaussian_mle`. Controls are passed to `EvoTrees.fit` (`ctrl_name` or `ctrl_train`), not through MLJ.
 - `ctrl_within_group=false`: Whether to compute the penalty within each group (`group_name` or `group_train`) rather than over all observations.
+- `scale_target=true`:    Whether to internally normalize the target during training (mean 0, std 1 for `:gaussian_mle` and `:logistic_mle`; median and MAD-based scale for `:student_mle`) and unscale predictions automatically, so hyperparameters like `L2`, `lambda`, `gamma`, and `ctrl_lambda` behave consistently regardless of target scale.
 - `monotone_constraints=Dict{Int, Int}()`: Specify monotonic constraints using a dict where the key is the feature index and the value the applicable constraint (-1=decreasing, 0=none, 1=increasing). 
   !Experimental feature: note that for MLE regression, constraints may not be enforced systematically.
 - `tree_type=:binary`     Tree structure to be used. One of:

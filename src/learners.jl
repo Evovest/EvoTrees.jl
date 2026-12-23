@@ -21,6 +21,7 @@ mutable struct EvoTreeRegressor <: MMI.Deterministic
     monotone_constraints::Dict{Int,Int}
     ctrl_lambda::Float64
     ctrl_within_group::Bool
+    scale_target::Bool
     tree_type::Symbol
     seed::Int
     device::Symbol
@@ -52,6 +53,7 @@ function EvoTreeRegressor(; kwargs...)
         :monotone_constraints => Dict{Int,Int}(),
         :ctrl_lambda => 0.0,
         :ctrl_within_group => false,
+        :scale_target => true,
         :tree_type => :binary,
         :seed => 123,
         :device => :cpu
@@ -124,6 +126,7 @@ function EvoTreeRegressor(; kwargs...)
         args[:monotone_constraints],
         Float64(args[:ctrl_lambda]),
         Bool(args[:ctrl_within_group]),
+        Bool(args[:scale_target]),
         tree_type,
         args[:seed],
         device
@@ -320,6 +323,7 @@ mutable struct EvoTreeMLE <: MMI.Probabilistic
     monotone_constraints::Dict{Int,Int}
     ctrl_lambda::Float64
     ctrl_within_group::Bool
+    scale_target::Bool
     tree_type::Symbol
     seed::Int
     device::Symbol
@@ -348,6 +352,7 @@ function EvoTreeMLE(; kwargs...)
         :monotone_constraints => Dict{Int,Int}(),
         :ctrl_lambda => 0.0,
         :ctrl_within_group => false,
+        :scale_target => true,
         :tree_type => :binary,
         :seed => 123,
         :device => :cpu,
@@ -402,6 +407,7 @@ function EvoTreeMLE(; kwargs...)
         args[:monotone_constraints],
         Float64(args[:ctrl_lambda]),
         Bool(args[:ctrl_within_group]),
+        Bool(args[:scale_target]),
         tree_type,
         args[:seed],
         device,
@@ -428,6 +434,7 @@ mutable struct EvoTreeGaussian <: MMI.Probabilistic
     colsample::Float64
     nbins::Int
     monotone_constraints::Dict{Int,Int}
+    scale_target::Bool
     tree_type::Symbol
     seed::Int
     device::Symbol
@@ -450,6 +457,7 @@ function EvoTreeGaussian(; kwargs...)
         :colsample => 1.0,
         :nbins => 64,
         :monotone_constraints => Dict{Int,Int}(),
+        :scale_target => true,
         :tree_type => :binary,
         :seed => 123,
         :device => :cpu
@@ -488,6 +496,7 @@ function EvoTreeGaussian(; kwargs...)
         args[:colsample],
         args[:nbins],
         args[:monotone_constraints],
+        Bool(args[:scale_target]),
         tree_type,
         args[:seed],
         device
@@ -558,6 +567,9 @@ function check_args(args::Dict{Symbol,Any})
     haskey(args, :nu) && check_parameter(Float64, args[:nu], eps(Float64), typemax(Float64), :nu)
     if haskey(args, :ctrl_within_group) && !(args[:ctrl_within_group] isa Bool)
         error("Invalid value for parameter `ctrl_within_group`: $(args[:ctrl_within_group]). `ctrl_within_group` must be a Bool.")
+    end
+    if haskey(args, :scale_target) && !(args[:scale_target] isa Bool)
+        error("Invalid value for parameter `scale_target`: $(args[:scale_target]). `scale_target` must be a Bool.")
     end
 
     # check bounded parameters
