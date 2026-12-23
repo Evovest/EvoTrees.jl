@@ -30,7 +30,6 @@ mutable struct TrainNode{S,V,M,A}
     is::S
     ∑::V
     ∑L::V
-    ∑R::V
     h::A
     gains::M
 end
@@ -39,7 +38,6 @@ function TrainNode(K, is)
     TrainNode(
         zero(Float64),
         is,
-        zeros(Float64, 2 * K + 1),
         zeros(Float64, 2 * K + 1),
         zeros(Float64, 2 * K + 1),
         zeros(Float64, 0, 0, 0),

@@ -224,6 +224,44 @@ Base.@propagate_inbounds function split_gain(::Type{L}, nodes_sum, node::Integer
     return gain
 end
 
+# Leaf value of one output as in `pred_leaf_cpu!`, without the positive `eta / bagging_size` factor.
+@inline _leaf_value(::Type{L}, g, h, w, lambda, L2, ϵ) where {L<:Union{GradientRegression,MLE2P}} = -g / max(ϵ, h + lambda * w + L2)
+@inline _leaf_value(::Type{L}, g, h, w, lambda, L2, ϵ) where {L<:Union{MAE,Cred}} = g / max(ϵ, w + lambda * w + L2)
+
+# Outputs a monotone constraint applies to: every target, and only its location for `MLE2P`.
+@inline _monotone_outputs(::Type{L}, K) where {L<:MLE2P} = 1:2:K
+@inline _monotone_outputs(::Type{L}, K) where {L} = 1:K
+
+"""
+    monotone_ok(::Type{L}, constraint, ∑, ∑L, w_l, w_r, lambda, L2, ϵ)
+    monotone_ok(::Type{L}, constraint, nodes_sum, node, sums, col, K, w_l, w_r, lambda, L2, ϵ)
+
+Whether the left and right leaf values of every constrained output are ordered as
+`constraint` asks (`1` increasing, `-1` decreasing). Always `true` when `constraint == 0`.
+Stats are laid out as in `split_gain`.
+"""
+@inline function monotone_ok(::Type{L}, constraint, ∑, ∑L, w_l::T, w_r::T, lambda, L2, ϵ::T) where {T,L}
+    constraint == 0 && return true
+    K = (length(∑) - 1) ÷ 2
+    @inbounds for k in _monotone_outputs(L, K)
+        p_l = _leaf_value(L, ∑L[k], ∑L[K+k], w_l, lambda, L2, ϵ)
+        p_r = _leaf_value(L, ∑[k] - ∑L[k], ∑[K+k] - ∑L[K+k], w_r, lambda, L2, ϵ)
+        ((constraint == 1 && p_l < p_r) || (constraint == -1 && p_l > p_r)) || return false
+    end
+    return true
+end
+
+Base.@propagate_inbounds function monotone_ok(::Type{L}, constraint, nodes_sum, node::Integer, sums, col::Integer, K::Int, w_l::T, w_r::T, lambda, L2, ϵ::T) where {T,L}
+    constraint == 0 && return true
+    for k in _monotone_outputs(L, K)
+        g_l, h_l = sums[k, col], sums[K+k, col]
+        p_l = _leaf_value(L, g_l, h_l, w_l, lambda, L2, ϵ)
+        p_r = _leaf_value(L, nodes_sum[k, node] - g_l, nodes_sum[K+k, node] - h_l, w_r, lambda, L2, ϵ)
+        ((constraint == 1 && p_l < p_r) || (constraint == -1 && p_l > p_r)) || return false
+    end
+    return true
+end
+
 """
     _init_split_scan(L, h∇, nodes_sum, node, js, f_idx, feattypes, monotone_constraints, lambda, L2, K, ε)
 
