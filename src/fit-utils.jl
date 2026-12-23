@@ -411,11 +411,10 @@ end
     _scan_node!(sink, ::Type{L}, h∇, node, n, js, params, feattypes, monotone_constraints)
 
 Walk eligible split bins of `node`. `sink(gain, j, bin)` is called for each
-candidate. Right stats are `parent - left`; `node.∑R` is filled only when a
-monotone constraint is active.
+candidate. Right stats are `parent - left`.
 """
 @inline function _scan_node!(sink::F, ::Type{L}, h∇, node, n, js, params, feattypes, monotone_constraints) where {F,L}
-    ∑, ∑L, ∑R = node.∑, node.∑L, node.∑R
+    ∑, ∑L = node.∑, node.∑L
     NK = length(∑)
     ϵ = eps(Float64)
     lambda, L2, min_weight = params.lambda, params.L2, params.min_weight
@@ -430,19 +429,9 @@ monotone constraint is active.
             _acc_left!(∑L, h∇, j, bin, n, is_numeric)
             w_l = ∑L[NK]
             w_r = w_p - w_l
-            if w_l > min_weight && w_r > min_weight
-                if constraint != 0
-                    @simd for k in 1:NK
-                        ∑R[k] = ∑[k] - ∑L[k]
-                    end
-                    predL = pred_scalar(∑L, L, params)
-                    predR = pred_scalar(∑R, L, params)
-                end
-                if (constraint == 0) ||
-                   (constraint == -1 && predL > predR) ||
-                   (constraint == 1 && predL < predR)
-                    sink(split_gain(L, ∑, ∑L, w_l, w_r, lambda, L2, ϵ) - gain_p, j, bin)
-                end
+            if w_l > min_weight && w_r > min_weight &&
+               monotone_ok(L, constraint, ∑, ∑L, w_l, w_r, lambda, L2, ϵ)
+                sink(split_gain(L, ∑, ∑L, w_l, w_r, lambda, L2, ϵ) - gain_p, j, bin)
             end
         end
     end
