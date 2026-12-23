@@ -24,6 +24,7 @@ using Test
         include("dcor.jl")
         include("pearson-loss.jl")
         include("plot.jl")
+        include("scale-target.jl")
     end
 
     @testset "MLJ" begin

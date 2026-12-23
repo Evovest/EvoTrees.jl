@@ -1,4 +1,4 @@
-function EvoTrees.init_core(params::EvoTrees.EvoTypes, device::Type{<:EvoTrees.GPU}, data, feature_names, y_train, w, offset, group=nothing, ctrl=nothing)
+function EvoTrees.init_core(params::EvoTrees.EvoTypes, device::Type{<:EvoTrees.GPU}, data, feature_names, y_train, w_cpu, offset, group=nothing, ctrl=nothing)
 
     rng = Xoshiro(params.seed)
     edges, featbins, feattypes = EvoTrees.get_edges(data; feature_names, nbins=params.nbins, rng)
@@ -8,10 +8,11 @@ function EvoTrees.init_core(params::EvoTrees.EvoTypes, device::Type{<:EvoTrees.G
     T = Float32
     L = EvoTrees._loss2type_dict[params.loss]
 
-    K, y_cpu, μ, target_levels, target_isordered = EvoTrees._init_target(L, y_train, w, params, offset, T)
+    K, y_cpu, μ, target_levels, target_isordered, scaler = EvoTrees._init_target(L, y_train, w_cpu, params, offset, T)
     EvoTrees.check_ctrl(params, ctrl, L, group)
-    ctrl = EvoTrees.dcor_cache(params, ctrl, group, w)
+    ctrl = EvoTrees.dcor_cache(params, ctrl, group, w_cpu)
     y = _to_device(backend, y_cpu)
+    w = _to_device(backend, w_cpu)
     μ = T.(μ)
     !isnothing(offset) && (μ .= 0)
 
@@ -21,7 +22,6 @@ function EvoTrees.init_core(params::EvoTrees.EvoTypes, device::Type{<:EvoTrees.G
 
     ∇ = KernelAbstractions.zeros(backend, T, 2 * K + 1, nobs)
     h∇ = KernelAbstractions.zeros(backend, Float64, 2 * K + 1, maximum(featbins), length(featbins), 2^params.max_depth - 1)
-    @assert (size(y, ndims(y)) == length(w) && minimum(w) > 0)
     ∇[end, :] .= w
 
     nidx = KernelAbstractions.ones(backend, UInt32, nobs)
@@ -34,7 +34,7 @@ function EvoTrees.init_core(params::EvoTrees.EvoTypes, device::Type{<:EvoTrees.G
 
     monotone_constraints = EvoTrees.build_monotone_constraints(params, nfeats)
 
-    info = Dict(
+    info = Dict{Symbol,Any}(
         :nrounds => 0,
         :feature_names => feature_names,
         :target_levels => target_levels,
@@ -42,7 +42,13 @@ function EvoTrees.init_core(params::EvoTrees.EvoTypes, device::Type{<:EvoTrees.G
         :edges => edges,
         :featbins => featbins,
         :feattypes => feattypes,
+        :has_offset => !isnothing(offset),
     )
+    if !isnothing(scaler)
+        target_shift, target_scale = scaler
+        info[:target_shift] = Float32.(target_shift)
+        info[:target_scale] = Float32.(target_scale)
+    end
     merge!(info, pairs(EvoTrees._loss_params(L, params)))
 
     nodes = [EvoTrees.TrainNode(K, view(zeros(UInt32, 0), 1:0)) for _ in 1:(2^(params.max_depth + 1) - 1)]
@@ -102,7 +108,7 @@ function EvoTrees.init_core(params::EvoTrees.EvoTypes, device::Type{<:EvoTrees.G
             _to_device(backend, group.group),
             zeros(UInt8, ng),
             KernelAbstractions.zeros(backend, UInt8, ng),
-            L == EvoTrees.Pearson ? PearsonHost(backend, y_cpu, Array(w), group) : nothing,
+            L == EvoTrees.Pearson ? PearsonHost(backend, y_cpu, w_cpu, group) : nothing,
         )
     end
     G = typeof(group_cache)

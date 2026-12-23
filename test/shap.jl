@@ -6,20 +6,24 @@ using EvoTrees
 using EvoTrees: fit, predict, predict_leaf_idx
 
 # Expected raw score of output `k` that shap values are measured from: the bias plus each
-# tree's cover-weighted mean leaf value.
+# tree's cover-weighted mean leaf value, mapped to the output's link scale.
 function shap_base(m, k=1)
     b = Float64(m.bias[k])
     for tree in m.trees, i in eachindex(tree.split)
         is_leaf = !tree.split[i] && (i == 1 || tree.split[i>>1])
         is_leaf && (b += tree.pred[k, i] * tree.w[i] / tree.w[1])
     end
-    return b
+    lshift, lscale = EvoTrees._link_unscale_params(m)
+    return isnothing(lshift) ? b : Float64(lshift[k]) + Float64(lscale[k]) * b
 end
 
 # Raw (link scale) score of output `k` for each row, from the leaves `predict` routes it to.
 function raw_score(m, data, k=1)
     leaf = predict_leaf_idx(m, data)
-    return [m.bias[k] + sum(Float64(m.trees[j].pred[k, leaf[i, j]]) for j in eachindex(m.trees)) for i in axes(leaf, 1)]
+    lshift, lscale = EvoTrees._link_unscale_params(m)
+    sh = isnothing(lshift) ? 0.0 : Float64(lshift[k])
+    sc = isnothing(lscale) ? 1.0 : Float64(lscale[k])
+    return [sh + sc * (m.bias[k] + sum(Float64(m.trees[j].pred[k, leaf[i, j]]) for j in eachindex(m.trees))) for i in axes(leaf, 1)]
 end
 
 softmax_rows(R) = (E = exp.(R .- maximum(R; dims=2)); E ./ sum(E; dims=2))

@@ -67,6 +67,7 @@ _fmt(x) = string(x)
 function tree_plot_spec(model::EvoTree, n::Integer=1)
     tree = model.trees[n]
     fnames, edges, feattypes = model.info[:feature_names], model.info[:edges], model.info[:feattypes]
+    _, link_scale = _link_unscale_params(model)
     ids, children = tree_children(tree)
     xs, ys = layout_tree(children)
     labels = map(ids) do i
@@ -77,7 +78,8 @@ function tree_plot_spec(model::EvoTree, n::Integer=1)
             "$(fnames[f])\n$op $(_fmt(edges[f][tree.cond_bin[i]]))"
         else
             p = view(tree.pred, :, i)
-            join(_fmt.(p), length(p) <= 2 ? "\n" : ", ")
+            vals = isnothing(link_scale) ? p : p .* link_scale
+            join(_fmt.(vals), length(vals) <= 2 ? "\n" : ", ")
         end
     end
     elist = Tuple{Int,Int}[(i, c) for (i, ch) in enumerate(children) for c in ch]

@@ -169,11 +169,15 @@ function shap(m::EvoTree, data; ntree_limit=length(m.trees))
     K = Int(m.K)
     out = zeros(Float64, size(x_bin)..., K)
     feattypes = m.info[:feattypes]
+    _, link_scale = EvoTrees._link_unscale_params(m)
     for k in 1:K
         out_k = view(out, :, :, k)
         for i in 1:ntree_limit
             tree = ShapTree(m.trees[i], feattypes, k)
             inference!(out_k, tree, x_bin)
+        end
+        if !isnothing(link_scale) && link_scale[k] != 1.0f0
+            out_k .*= Float64(link_scale[k])
         end
     end
     return K == 1 ? dropdims(out; dims=3) : out

@@ -8,6 +8,9 @@ the outliers the t loss is meant to absorb. q ≈ 0.741 at ν=4, 1 at ν=1, → 
 Shared by the CPU and GPU init (y is still a host array at that point on GPU).
 """
 function _student_init(y::AbstractVector{T}, ν) where {T}
+    isempty(y) && return zero(T), zero(T)
+    ymin, ymax = extrema(y)
+    ymin == ymax && return T(ymin), zero(T)
     m = median(y)
     mad = median(abs.(y .- m))
     if mad > 0
@@ -50,13 +53,192 @@ function orient_matrix_target(y::AbstractMatrix, nobs::Integer)
     end
 end
 
+_supports_target_scaling(::Type{L}) where {L} =
+    L <: Union{MSE,MAE,QuantileLoss,Cred,MLE2P,Gamma,Tweedie}
+
+_use_target_scaling(::Type{L}, params::EvoTypes) where {L} =
+    hasproperty(params, :scale_target) && params.scale_target && _supports_target_scaling(L)
+
+_valid_f32_scale(s::Float64) =
+    isfinite(s) && Float64(floatmin(Float32)) <= s <= Float64(floatmax(Float32))
+
+# Weighted mean and standard deviation in Float64.
+# Reduces to Statistics.std when weights are uniform and stays invariant to uniform weight scaling.
+function _target_mean_std(y::AbstractVector, w::AbstractVector)
+    n = length(y)
+    n == 0 && return 0.0, 1.0
+    sw = sum(Float64, w)
+    m = sum(Float64(wi) * Float64(yi) for (yi, wi) in zip(y, w)) / sw
+    m = isfinite(Float32(m)) ? m : 0.0
+    ymin, ymax = extrema(y)
+    (n < 2 || ymin == ymax) && return m, 1.0
+    v = sum(Float64(wi) * (Float64(yi) - m)^2 for (yi, wi) in zip(y, w))
+    sd = sqrt(v / (sw * (n - 1) / n))
+    return m, (_valid_f32_scale(sd) ? sd : 1.0)
+end
+
+function _target_mean(y::AbstractVector, w::AbstractVector)
+    m = sum(Float64(wi) * Float64(yi) for (yi, wi) in zip(y, w)) / sum(Float64, w)
+    return _valid_f32_scale(m) ? m : 1.0
+end
+
+function _student_shift_scale(y::AbstractVector, ν)
+    m0, ls0 = _student_init(Float64.(y), Float64(ν))
+    s = exp(ls0)
+    m = isfinite(Float32(m0)) ? m0 : 0.0
+    return m, (_valid_f32_scale(s) ? s : 1.0)
+end
+
+function _compute_target_scaler(::Type{L}, y_train, w::AbstractVector, params::EvoTypes) where {L}
+    _use_target_scaling(L, params) || return nothing
+    Y = y_train isa AbstractVector ? 1 : size(y_train, 1)
+    shift = zeros(Float64, Y)
+    scale = ones(Float64, Y)
+    for t in 1:Y
+        yt = y_train isa AbstractVector ? y_train : view(y_train, t, :)
+        if L <: Union{Gamma,Tweedie}
+            shift[t] = 0.0
+            scale[t] = _target_mean(yt, w)
+        elseif L == StudentMLE
+            shift[t], scale[t] = _student_shift_scale(yt, params.nu)
+        else
+            shift[t], scale[t] = _target_mean_std(yt, w)
+        end
+    end
+    return (shift, scale)
+end
+
+function _scale_target(y_train::AbstractVector, shift::Vector{Float64}, scale::Vector{Float64}, ::Type{T}) where {T}
+    shift1, scale1 = shift[1], scale[1]
+    y = Vector{T}(undef, length(y_train))
+    @inbounds for i in eachindex(y_train)
+        y[i] = T((Float64(y_train[i]) - shift1) / scale1)
+    end
+    return y
+end
+
+function _scale_target(y_train::AbstractMatrix, shift::Vector{Float64}, scale::Vector{Float64}, ::Type{T}) where {T}
+    Y, nobs = size(y_train)
+    y = Matrix{T}(undef, Y, nobs)
+    @inbounds for i in 1:nobs, t in 1:Y
+        y[t, i] = T((Float64(y_train[t, i]) - shift[t]) / scale[t])
+    end
+    return y
+end
+
+# Transform an offset array in place into the model's internal (link + scaled) space.
+function _transform_offset!(offset::AbstractArray{T}, ::Type{L}, scaler) where {T,L}
+    if L == LogLoss
+        offset .= offset_logit.(offset)
+    elseif L == Poisson || L == MLogLoss
+        offset .= log.(offset)
+    elseif L <: Union{Gamma,Tweedie}
+        if isnothing(scaler)
+            offset .= log.(offset)
+        else
+            _, scale = scaler
+            if offset isa AbstractVector
+                offset .= log.(offset) .- T(log(scale[1]))
+            else
+                for k in axes(offset, 2)
+                    @views offset[:, k] .= log.(offset[:, k]) .- T(log(scale[k]))
+                end
+            end
+        end
+    elseif L <: MLE2P
+        if isnothing(scaler)
+            unconstrain_mle_scale!(offset)
+        else
+            shift, scale = scaler
+            for t in eachindex(scale)
+                @views offset[:, 2t-1] .= (offset[:, 2t-1] .- T(shift[t])) ./ T(scale[t])
+                @views offset[:, 2t] .= log.(offset[:, 2t]) .- T(log(scale[t]))
+            end
+        end
+    elseif !isnothing(scaler)
+        shift, scale = scaler
+        if offset isa AbstractVector
+            offset .= (offset .- T(shift[1])) ./ T(scale[1])
+        else
+            for k in axes(offset, 2)
+                idx = L == MultiQuantile ? 1 : k
+                @views offset[:, k] .= (offset[:, k] .- T(shift[idx])) ./ T(scale[idx])
+            end
+        end
+    end
+    return offset
+end
+
+function _model_scaler(m::EvoTree)
+    haskey(m.info, :target_scale) || return nothing
+    shift = convert(Vector{Float32}, m.info[:target_shift])
+    scale = convert(Vector{Float32}, m.info[:target_scale])
+    return (shift, scale)
+end
+
+# Response-space unscaling `(shift, scale)` of length K, applied right after `apply_prediction_link!`.
+function _pred_unscale_params(m::EvoTree{L,K}) where {L,K}
+    scaler = _model_scaler(m)
+    isnothing(scaler) && return nothing, nothing
+    target_shift, target_scale = scaler
+    has_offset = Bool(get(m.info, :has_offset, false))
+    k = Int(K)
+    if L <: Union{Gamma,Tweedie}
+        shift = zeros(Float32, k)
+        scale = has_offset ? ones(Float32, k) : copy(target_scale)
+    elseif L <: MLE2P
+        shift = zeros(Float32, k)
+        scale = ones(Float32, k)
+        for t in eachindex(target_scale)
+            shift[2t-1] = has_offset ? 0.0f0 : target_shift[t]
+            scale[2t-1] = target_scale[t]
+            scale[2t] = has_offset ? 1.0f0 : target_scale[t]
+        end
+    elseif L == MultiQuantile
+        shift = has_offset ? zeros(Float32, k) : fill(target_shift[1], k)
+        scale = fill(target_scale[1], k)
+    else
+        shift = has_offset ? zeros(Float32, k) : copy(target_shift)
+        scale = copy(target_scale)
+    end
+    return shift, scale
+end
+
+# Link-space unscaling `(link_shift, link_scale)` of length K, used by `CallBack`, `shap`, and `plot`.
+function _link_unscale_params(m::EvoTree{L,K}) where {L,K}
+    scaler = _model_scaler(m)
+    isnothing(scaler) && return nothing, nothing
+    target_shift, target_scale = scaler
+    k = Int(K)
+    if L <: Union{Gamma,Tweedie}
+        shift = log.(target_scale)
+        scale = ones(Float32, k)
+    elseif L <: MLE2P
+        shift = zeros(Float32, k)
+        scale = ones(Float32, k)
+        for t in eachindex(target_scale)
+            shift[2t-1] = target_shift[t]
+            shift[2t] = log(target_scale[t])
+            scale[2t-1] = target_scale[t]
+        end
+    elseif L == MultiQuantile
+        shift = fill(target_shift[1], k)
+        scale = fill(target_scale[1], k)
+    else
+        shift = copy(target_shift)
+        scale = copy(target_scale)
+    end
+    return shift, scale
+end
+
 """
     _init_target(::Type{L}, y_train, w, params, offset, ::Type{T})
 
 Shared (device-agnostic) target/bias initialization: validates the target,
-derives the output dimension `K`, the converted target `y` (host arrays;
-device inits copy to their backend afterwards), and the initial bias `μ`.
-Mutates `offset` in place into link space when provided. Single source of
+derives the output dimension `K`, the converted (and optionally normalized) target `y`
+(host arrays; device inits copy to their backend afterwards), the initial bias `μ`,
+and the target scaler `(shift, scale)` (or `nothing`).
+Mutates `offset` in place into internal link space when provided. Single source of
 truth for CPU (`src/init.jl`) and GPU (`ext/.../init.jl`) initialization.
 """
 function _init_target(::Type{L}, y_train, w, params, offset, ::Type{T}) where {L,T}
@@ -79,6 +261,8 @@ function _init_target(::Type{L}, y_train, w, params, offset, ::Type{T}) where {L
     end
     target_levels = nothing
     target_isordered = false
+    @assert (size(y_train, ndims(y_train)) == length(w) && !isempty(w) && minimum(w) > 0)
+    scaler = nothing
     if L == LogLoss
         @assert eltype(y_train) <: Real && minimum(y_train) >= 0 && maximum(y_train) <= 1
         if y_train isa AbstractVector
@@ -90,7 +274,6 @@ function _init_target(::Type{L}, y_train, w, params, offset, ::Type{T}) where {L
             y = T.(y_train)
             μ = T[logit(mean(view(y, k, :))) for k in 1:K]
         end
-        !isnothing(offset) && (offset .= offset_logit.(offset))
     elseif L in [Poisson, Gamma, Tweedie]
         @assert eltype(y_train) <: Real
         if L == Gamma
@@ -112,16 +295,15 @@ function _init_target(::Type{L}, y_train, w, params, offset, ::Type{T}) where {L
                 "The poisson deviance is undefined below 0."
             )
         end
-        if y_train isa AbstractVector
+        scaler = _compute_target_scaler(L, y_train, w, params)
+        y = isnothing(scaler) ? T.(y_train) : _scale_target(y_train, scaler..., T)
+        if y isa AbstractVector
             K = 1
-            y = T.(y_train)
             μ = T[log(mean(y))]
         else
-            K = size(y_train, 1)
-            y = T.(y_train)
+            K = size(y, 1)
             μ = T[log(mean(view(y, k, :))) for k in 1:K]
         end
-        !isnothing(offset) && (offset .= log.(offset))
     elseif L == MLogLoss
         if eltype(y_train) <: CategoricalValue
             target_levels = CategoricalArrays.levels(y_train)
@@ -141,99 +323,99 @@ function _init_target(::Type{L}, y_train, w, params, offset, ::Type{T}) where {L
         )
         μ = T.(log.(proportions(y, UInt32(1):UInt32(K))))
         μ .-= maximum(μ)
-        !isnothing(offset) && (offset .= log.(offset))
     elseif L == GaussianMLE
         @assert eltype(y_train) <: Real
-        if y_train isa AbstractVector
+        scaler = _compute_target_scaler(L, y_train, w, params)
+        y = isnothing(scaler) ? T.(y_train) : _scale_target(y_train, scaler..., T)
+        if y isa AbstractVector
             K = 2
-            y = T.(y_train)
-            μ = [mean(y), log(std(y))]
-            !isnothing(offset) && unconstrain_mle_scale!(offset)
+            lo, hi = extrema(y)
+            sd = (length(y) > 1 && lo < hi) ? std(y) : zero(T)
+            μ = T[mean(y), log(sd > 0 ? sd : one(T))]
         else
-            Y = size(y_train, 1)
+            Y = size(y, 1)
             K = 2 * Y
-            y = T.(y_train)
             μ = T[]
             for t in 1:Y
                 yt = view(y, t, :)
-                push!(μ, mean(yt), log(std(yt)))
+                lo, hi = extrema(yt)
+                sd = (length(yt) > 1 && lo < hi) ? std(yt) : zero(T)
+                push!(μ, mean(yt), log(sd > 0 ? sd : one(T)))
             end
-            !isnothing(offset) && unconstrain_mle_scale!(offset)
         end
     elseif L == LogisticMLE
         @assert eltype(y_train) <: Real
-        if y_train isa AbstractVector
+        scaler = _compute_target_scaler(L, y_train, w, params)
+        y = isnothing(scaler) ? T.(y_train) : _scale_target(y_train, scaler..., T)
+        if y isa AbstractVector
             K = 2
-            y = T.(y_train)
-            μ = [mean(y), log(std(y) * sqrt(3) / π)]
-            !isnothing(offset) && unconstrain_mle_scale!(offset)
+            lo, hi = extrema(y)
+            sd = (length(y) > 1 && lo < hi) ? std(y) : zero(T)
+            μ = T[mean(y), log((sd > 0 ? sd : one(T)) * sqrt(3) / π)]
         else
-            Y = size(y_train, 1)
+            Y = size(y, 1)
             K = 2 * Y
-            y = T.(y_train)
             μ = T[]
             for t in 1:Y
                 yt = view(y, t, :)
-                push!(μ, mean(yt), log(std(yt) * sqrt(3) / π))
+                lo, hi = extrema(yt)
+                sd = (length(yt) > 1 && lo < hi) ? std(yt) : zero(T)
+                push!(μ, mean(yt), log((sd > 0 ? sd : one(T)) * sqrt(3) / π))
             end
-            !isnothing(offset) && unconstrain_mle_scale!(offset)
         end
     elseif L == StudentMLE
         @assert eltype(y_train) <: Real
         ν = params.nu
-        if y_train isa AbstractVector
+        scaler = _compute_target_scaler(L, y_train, w, params)
+        y = isnothing(scaler) ? T.(y_train) : _scale_target(y_train, scaler..., T)
+        if y isa AbstractVector
             K = 2
-            y = T.(y_train)
             μ = collect(_student_init(y, ν))
-            !isnothing(offset) && unconstrain_mle_scale!(offset)
         else
-            Y = size(y_train, 1)
+            Y = size(y, 1)
             K = 2 * Y
-            y = T.(y_train)
             μ = T[]
             for t in 1:Y
                 push!(μ, _student_init(view(y, t, :), ν)...)
             end
-            !isnothing(offset) && unconstrain_mle_scale!(offset)
         end
     elseif L == MultiQuantile
         @assert eltype(y_train) <: Real
         K = length(params.alphas)
-        y = T.(y_train)
-        wh = w isa Array ? w : Array(w)
-        μ = T.(_weighted_quantile(y, wh, params.alphas))
+        scaler = _compute_target_scaler(L, y_train, w, params)
+        y = isnothing(scaler) ? T.(y_train) : _scale_target(y_train, scaler..., T)
+        μ = T.(_weighted_quantile(y, w, params.alphas))
     elseif L == Quantile
         @assert eltype(y_train) <: Real
-        wh = w isa Array ? w : Array(w)
-        if y_train isa AbstractVector
+        scaler = _compute_target_scaler(L, y_train, w, params)
+        y = isnothing(scaler) ? T.(y_train) : _scale_target(y_train, scaler..., T)
+        if y isa AbstractVector
             K = 1
-            y = T.(y_train)
-            μ = T[_weighted_quantile(y, wh, params.alpha)]
+            μ = T[_weighted_quantile(y, w, params.alpha)]
         else
-            K = size(y_train, 1)
-            y = T.(y_train)
-            μ = T[_weighted_quantile(view(y, k, :), wh, params.alpha) for k in 1:K]
+            K = size(y, 1)
+            μ = T[_weighted_quantile(view(y, k, :), w, params.alpha) for k in 1:K]
         end
     elseif L == MAE
         @assert eltype(y_train) <: Real
-        if y_train isa AbstractVector
+        scaler = _compute_target_scaler(L, y_train, w, params)
+        y = isnothing(scaler) ? T.(y_train) : _scale_target(y_train, scaler..., T)
+        if y isa AbstractVector
             K = 1
-            y = T.(y_train)
             μ = T[mean(y)]
         else
-            K = size(y_train, 1)
-            y = T.(y_train)
+            K = size(y, 1)
             μ = T[mean(view(y, k, :)) for k in 1:K]
         end
     elseif L <: Cred
         @assert eltype(y_train) <: Real
-        if y_train isa AbstractVector
+        scaler = _compute_target_scaler(L, y_train, w, params)
+        y = isnothing(scaler) ? T.(y_train) : _scale_target(y_train, scaler..., T)
+        if y isa AbstractVector
             K = 1
-            y = T.(y_train)
             μ = T[mean(y)]
         else
-            K = size(y_train, 1)
-            y = T.(y_train)
+            K = size(y, 1)
             μ = T[mean(view(y, k, :)) for k in 1:K]
         end
     else
@@ -254,13 +436,13 @@ function _init_target(::Type{L}, y_train, w, params, offset, ::Type{T}) where {L
             isnothing(i) || error("`loss = :pearson` needs a target that is finite in Float32, got $(y_train[i]) at index $i.")
             μ = zeros(T, K)
         elseif L <: GradientRegression
-            if y_train isa AbstractVector
+            scaler = _compute_target_scaler(L, y_train, w, params)
+            y = isnothing(scaler) ? T.(y_train) : _scale_target(y_train, scaler..., T)
+            if y isa AbstractVector
                 K = 1
-                y = T.(y_train)
                 μ = T[mean(y)]
             else
-                K = size(y_train, 1)
-                y = T.(y_train)
+                K = size(y, 1)
                 μ = T[mean(view(y, k, :)) for k in 1:K]
             end
         else
@@ -269,8 +451,9 @@ function _init_target(::Type{L}, y_train, w, params, offset, ::Type{T}) where {L
             μ = [mean(y)]
         end
     end
+    !isnothing(offset) && _transform_offset!(offset, L, scaler)
     μ = T.(μ)
-    return K, y, μ, target_levels, target_isordered
+    return K, y, μ, target_levels, target_isordered, scaler
 end
 
 """
@@ -316,13 +499,12 @@ end
 A `SummedDcorCache` over the `k` controls, pooled or per group.
 """
 function dcor_cache(params::EvoTypes, ctrl::Controls, group, w)
-    wh = w isa Array ? w : Array(w)
-    wbar = _ordered_sum(wh) / length(wh)
+    wbar = _ordered_sum(w) / length(w)
     within = hasproperty(params, :ctrl_within_group) && params.ctrl_within_group
     n = length(first(ctrl.cols))
     if within
         many = length(ctrl.cols) > 1
-        caches = [GroupedDcorCache(c, group; w=wh, label=many ? l : nothing) for (c, l) in zip(ctrl.cols, ctrl.labels)]
+        caches = [GroupedDcorCache(c, group; w, label=many ? l : nothing) for (c, l) in zip(ctrl.cols, ctrl.labels)]
         kept = falses(n)
         for c in caches, r in c.rows
             kept[r] .= true
@@ -455,7 +637,7 @@ function init_core(params::EvoTypes, ::Type{CPU}, data, feature_names, y_train, 
     T = Float32
     L = _loss2type_dict[params.loss]
 
-    K, y, μ, target_levels, target_isordered = _init_target(L, y_train, w, params, offset, T)
+    K, y, μ, target_levels, target_isordered, scaler = _init_target(L, y_train, w, params, offset, T)
     check_ctrl(params, ctrl, L, group)
     ctrl = dcor_cache(params, ctrl, group, w)
 
@@ -482,7 +664,7 @@ function init_core(params::EvoTypes, ::Type{CPU}, data, feature_names, y_train, 
     monotone_constraints = build_monotone_constraints(params, nfeats)
 
     # model info
-    info = Dict(
+    info = Dict{Symbol,Any}(
         :nrounds => 0,
         :feature_names => feature_names,
         :target_levels => target_levels,
@@ -490,7 +672,13 @@ function init_core(params::EvoTypes, ::Type{CPU}, data, feature_names, y_train, 
         :edges => edges,
         :featbins => featbins,
         :feattypes => feattypes,
+        :has_offset => !isnothing(offset),
     )
+    if !isnothing(scaler)
+        target_shift, target_scale = scaler
+        info[:target_shift] = Float32.(target_shift)
+        info[:target_scale] = Float32.(target_scale)
+    end
     merge!(info, pairs(_loss_params(L, params)))
 
     # `h∇` is indexed by splittable node; `TrainNode` also exists for leaves (∑ / pred).
@@ -593,9 +781,8 @@ function init(
     y_train = length(_target_names) == 1 ?
         Tables.getcolumn(dtrain, _target_names[1]) :
         permutedims(reduce(hcat, [Tables.getcolumn(dtrain, t) for t in _target_names]))
-    V = device_array_type(device)
-    w = isnothing(weight_name) ? device_ones(device, T, nobs) : V{T}(Tables.getcolumn(dtrain, _weight_name))
-    offset = isnothing(offset_name) ? nothing : V{T}(Tables.getcolumn(dtrain, _offset_name))
+    w = isnothing(weight_name) ? ones(T, nobs) : Vector{T}(Tables.getcolumn(dtrain, _weight_name))
+    offset = isnothing(offset_name) ? nothing : Array{T}(Tables.getcolumn(dtrain, _offset_name))
     group = isnothing(group_name) ? nothing : build_group_index(Tables.getcolumn(dtrain, _group_name), nobs, "group_name")
     isnothing(ctrl_name) && !isnothing(ctrl_weights) &&
         error("`ctrl_weights` was given without a control variable. Pass `ctrl_name` with it.")
@@ -650,9 +837,8 @@ function init(
     T = Float32
     nobs = size(x_train, 1)
     y_train = orient_matrix_target(y_train, nobs)
-    V = device_array_type(device)
-    w = isnothing(w_train) ? device_ones(device, T, nobs) : V{T}(w_train)
-    offset = isnothing(offset_train) ? nothing : V{T}(offset_train)
+    w = isnothing(w_train) ? ones(T, nobs) : Vector{T}(w_train)
+    offset = isnothing(offset_train) ? nothing : Array{T}(offset_train)
     group = isnothing(group_train) ? nothing : build_group_index(group_train, nobs, "group_train")
 
     isnothing(ctrl_train) && !isnothing(ctrl_weights) &&

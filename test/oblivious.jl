@@ -154,7 +154,7 @@ end
     n = 20_000
     x = hcat(Float64.(rand(Bool, n)), Float64.(rand(Bool, n)), randn(n))
     y = 3 .* x[:, 1] .+ 1.5 .* x[:, 2] .+ 0.1 .* randn(n)
-    kw = (loss=:mse, nrounds=1, eta=1.0, lambda=0.0, L2=0.0, max_depth=2, nbins=16)
+    kw = (loss=:mse, nrounds=1, eta=1.0, lambda=0.0, L2=0.0, max_depth=2, nbins=16, scale_target=false)
 
     mb = fit(EvoTreeRegressor(; kw..., gamma=0.0); x_train=x, y_train=y, verbosity=0)
     # gamma sits between a depth-1 node's share and the depth total, so dividing before the
@@ -172,6 +172,12 @@ end
     # the stored gains of a tree sum to its loss reduction, as they do for binary trees
     sse(p) = sum(abs2, y .- p)
     @test sum(tree.gain[tree.split]) ≈ sse(fill(mean(y), n)) - sse(mo(x)) rtol = 1e-4
+
+    # with target scaling on, stored gains are in normalized SSE units (1 / s^2)
+    mo_s = fit(EvoTreeRegressor(; kw..., scale_target=true, gamma=8000.0 / var(y), tree_type=:oblivious); x_train=x, y_train=y, verbosity=0)
+    ts = mo_s.trees[1]
+    @test sum(ts.split) == 3
+    @test sum(ts.gain[ts.split]) * Float64(mo_s.info[:target_scale][1])^2 ≈ sse(fill(mean(y), n)) - sse(mo_s(x)) rtol = 1e-4
 end
 
 @testset "split gains matrices only for oblivious split nodes" begin

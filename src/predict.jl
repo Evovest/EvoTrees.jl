@@ -117,6 +117,32 @@ function apply_prediction_link!(pred, ::Type{L}) where {L}
     return pred
 end
 
+@inline unscale_predictions!(pred, ::Nothing, ::Nothing) = pred
+
+function unscale_predictions!(pred::Union{Matrix{T},SubArray{T,2,<:Matrix{T}}}, shift::Vector{T}, scale::Vector{T}) where {T}
+    @inbounds for j in axes(pred, 2), k in axes(pred, 1)
+        pred[k, j] = shift[k] + scale[k] * pred[k, j]
+    end
+    return pred
+end
+
+function unscale_predictions!(pred::AbstractMatrix, shift::AbstractVector, scale::AbstractVector)
+    pred .= shift .+ scale .* pred
+    return pred
+end
+
+function _unscale_link!(dst::Matrix{T}, src::Matrix{T}, shift::Vector{T}, scale::Vector{T}) where {T}
+    @inbounds for j in axes(src, 2), k in axes(src, 1)
+        dst[k, j] = shift[k] + scale[k] * src[k, j]
+    end
+    return dst
+end
+
+function _unscale_link!(dst::AbstractMatrix, src::AbstractMatrix, shift::AbstractVector, scale::AbstractVector)
+    dst .= shift .+ scale .* src
+    return dst
+end
+
 """
     PREDICT_BLOCK_ROWS
 
@@ -163,7 +189,7 @@ end
 
 # Bias plus the first `ntree_limit` trees for one block, written to `pred[rows, :]`. The block's
 # bins and scores are the first `length(rows)` rows of `x_bin` and columns of `p`.
-function _predict_block!(pred, p::Matrix{T}, m::EvoTree{L,K}, x_bin::Matrix{UInt8}, rows, feattypes::Vector{Bool}, ntree_limit) where {T,L,K}
+function _predict_block!(pred, p::Matrix{T}, m::EvoTree{L,K}, x_bin::Matrix{UInt8}, rows, feattypes::Vector{Bool}, ntree_limit, shift, scale) where {T,L,K}
     n = length(rows)
     pv = view(p, :, 1:n)
     pv .= m.bias
@@ -174,18 +200,19 @@ function _predict_block!(pred, p::Matrix{T}, m::EvoTree{L,K}, x_bin::Matrix{UInt
         end
     end
     apply_prediction_link!(pv, L)
+    unscale_predictions!(pv, shift, scale)
     pred[rows, :] .= transpose(pv)
     return nothing
 end
 
 # Blocks of PREDICT_THREAD_MIN to PREDICT_BLOCK_ROWS rows, one per thread when the batch allows.
 # Each task takes a run of blocks and reuses its buffers across them.
-function _predict_blocks!(pred::Matrix{T}, m::EvoTree{L,K}, data, feature_names, edges, feattypes, ntree_limit) where {T,L,K}
+function _predict_blocks!(pred::Matrix{T}, m::EvoTree{L,K}, data, feature_names, edges, feattypes, ntree_limit, shift, scale) where {T,L,K}
     nobs = size(pred, 1)
     bs = clamp(cld(nobs, nthreads()), PREDICT_THREAD_MIN, PREDICT_BLOCK_ROWS)
     nblocks = cld(nobs, bs)
     if nblocks <= 1
-        _predict_block!(pred, Matrix{T}(undef, K, nobs), m, binarize(data; feature_names, edges), 1:nobs, feattypes, ntree_limit)
+        _predict_block!(pred, Matrix{T}(undef, K, nobs), m, binarize(data; feature_names, edges), 1:nobs, feattypes, ntree_limit, shift, scale)
         return nothing
     end
     # bad input fails here, once, rather than in every task
@@ -200,7 +227,7 @@ function _predict_blocks!(pred::Matrix{T}, m::EvoTree{L,K}, data, feature_names,
         for b in (t-1)*per+1:min(t * per, nblocks)
             rows = (b-1)*bs+1:min(b * bs, nobs)
             _bin_block!(x_bin, src, bufs, rows)
-            _predict_block!(pred, p, m, x_bin, rows, feattypes, ntree_limit)
+            _predict_block!(pred, p, m, x_bin, rows, feattypes, ntree_limit, shift, scale)
         end
     end
     return nothing
@@ -216,7 +243,8 @@ function _predict(
     ntrees = length(m.trees)
     ntree_limit > ntrees && error("ntree_limit is larger than number of trees $ntrees.")
     pred = Matrix{Float32}(undef, _nobs(data), K)
-    _predict_blocks!(pred, m, data, m.info[:feature_names], m.info[:edges], m.info[:feattypes], ntree_limit)
+    shift, scale = _pred_unscale_params(m)
+    _predict_blocks!(pred, m, data, m.info[:feature_names], m.info[:edges], m.info[:feattypes], ntree_limit, shift, scale)
     return K == 1 ? vec(pred) : pred
 end
 

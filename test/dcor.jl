@@ -787,12 +787,13 @@ end
             @test lg[:penalized]
             dep(p, c) = within ? sum(sum(wv[r]) / sum(wv) * dcov2(p[r], build_ctrl(c[r], length(r), "c")) for r in kept) :
                         dcov2(p, build_ctrl(c, nobs, "c"))
+            sy = Float64(m.info[:target_scale][1])
             for (j, it) in enumerate(lg[:iter])
                 p = Float64.(predict(m, x; ntree_limit=it)[:, 1])
                 d = [dep(p, c1), dep(p, c2)]
                 @test all(isapprox.(lg[:ctrl_dependence][j], d; rtol=1e-6, atol=1e-12))
                 @test lg[:base_metrics][j] ≈ sum(wv .* (p .- y) .^ 2) / sum(wv) rtol = 1e-5
-                @test lg[:metrics][j] ≈ lg[:base_metrics][j] + λ * sum(ω .* d) rtol = 1e-6
+                @test lg[:metrics][j] ≈ lg[:base_metrics][j] + λ * sy * sum(ω .* d) rtol = 1e-6
             end
             # the bias alone carries no dependence
             @test lg[:ctrl_dependence][1] == [0.0, 0.0]
@@ -803,16 +804,18 @@ end
         lg = m.info[:logger]
         P = Float64.(predict(m, x))
         b = build_ctrl(c1, nobs, "c")
+        s1, s2 = Float64.(m.info[:target_scale])
         @test lg[:ctrl_dependence][end][1] ≈ (dcov2(P[:, 1], b) + dcov2(P[:, 2], b)) / 2 rtol = 1e-6
-        @test lg[:metrics][end] - lg[:base_metrics][end] ≈ λ * (dcov2(P[:, 1], b) + dcov2(P[:, 2], b)) / 2 rtol = 1e-6
+        @test lg[:metrics][end] - lg[:base_metrics][end] ≈ λ * (s1 * dcov2(P[:, 1], b) + s2 * dcov2(P[:, 2], b)) / 2 rtol = 1e-6
         # an offset gives round 0 a dependence
         o = 0.5 .* c1
         m = fit(cfg(λ); x_train=x, y_train=y, offset_train=o, ctrl_train=c1, x_eval=x, y_eval=y, offset_eval=o,
             ctrl_eval=c1, verbosity=0)
         lg = m.info[:logger]
+        sy_o = Float64(m.info[:target_scale][1])
         @test lg[:ctrl_dependence][1][1] ≈ dcov2(Float64.(Float32.(o)), b) rtol = 1e-6
         @test lg[:ctrl_dependence][1][1] > 0.1
-        @test lg[:metrics][1] ≈ lg[:base_metrics][1] + λ * lg[:ctrl_dependence][1][1] rtol = 1e-9
+        @test lg[:metrics][1] ≈ lg[:base_metrics][1] + λ * sy_o * lg[:ctrl_dependence][1][1] rtol = 1e-9
     end
 
     @testset "the eval controls are scaled on the eval set" begin

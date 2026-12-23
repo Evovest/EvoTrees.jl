@@ -131,6 +131,10 @@ function EvoTrees._predict(
         EvoTrees.predict!(pred, m.trees[i], x_bin, feattypes)
     end
     EvoTrees.apply_prediction_link!(pred, L)
+    shift, scale = EvoTrees._pred_unscale_params(m)
+    if !isnothing(shift)
+        EvoTrees.unscale_predictions!(pred, _to_device(backend, shift), _to_device(backend, scale))
+    end
     pred = K == 1 ? vec(Array(pred')) : Array(pred')
     return pred
 end

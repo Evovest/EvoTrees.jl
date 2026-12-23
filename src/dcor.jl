@@ -386,6 +386,7 @@ struct EvalCtrl{L,C<:AbstractDcorCache}
     sign::Float64
     W::Float64                 # total eval weight
     rows::Vector{Int}
+    row_scales::Vector{Float64}
     x::Vector{Float64}
     a::Vector{Float64}
     dep::Vector{Float64}
@@ -394,7 +395,7 @@ struct EvalCtrl{L,C<:AbstractDcorCache}
     loss::L
 end
 
-function eval_ctrl(params, ::Type{L}, K::Int, ctrl::Controls, group, feval, w) where {L}
+function eval_ctrl(params, ::Type{L}, K::Int, ctrl::Controls, group, feval, w; row_scales=nothing) where {L}
     wh = w isa Array ? w : Array(w)
     n = length(wh)
     within = hasproperty(params, :ctrl_within_group) && params.ctrl_within_group
@@ -409,8 +410,10 @@ function eval_ctrl(params, ::Type{L}, K::Int, ctrl::Controls, group, feval, w) w
     lambda = hasproperty(params, :ctrl_lambda) ? params.ctrl_lambda : 0.0
     penalized = lambda > 0 && feval === _own_metric(L)
     nc = length(caches)
+    rows = collect(ctrl_rows(L, K))
+    rscales = isnothing(row_scales) ? ones(length(rows)) : Float64.(row_scales)
     return EvalCtrl{L,eltype(caches)}(caches, ctrl.weights, lambda, penalized,
-        is_maximise(feval) ? -1.0 : 1.0, _ordered_sum(wh), collect(ctrl_rows(L, K)), zeros(n), zeros(n),
+        is_maximise(feval) ? -1.0 : 1.0, _ordered_sum(wh), rows, rscales, zeros(n), zeros(n),
         zeros(nc), zeros(nc), zeros(nc), build_loss(L, params))
 end
 
@@ -452,7 +455,7 @@ function eval_penalty!(ec::EvalCtrl{L}, p::AbstractMatrix) where {L}
     ph = p isa Array ? p : Array(p)
     fill!(ec.dep, 0.0)
     term = 0.0
-    for k in ec.rows
+    for (idx, k) in enumerate(ec.rows)
         @inbounds for i in eachindex(ec.x)
             ec.x[i] = _dep_transform(ec.loss, Float64(ph[k, i]))
         end
@@ -464,9 +467,10 @@ function eval_penalty!(ec::EvalCtrl{L}, p::AbstractMatrix) where {L}
             a = ec.a
         end
         _dependences!(ec, a)
+        sc = ec.row_scales[idx]
         for c in eachindex(ec.caches)
             ec.dep[c] += ec.d[c]
-            term += ec.weights[c] * ec.da[c]
+            term += sc * ec.weights[c] * ec.da[c]
         end
     end
     ec.dep ./= length(ec.rows)
